@@ -18,6 +18,7 @@ At the default font size. Update once M1 to M7 are decided.
 - [ ] Restarting the app shows the saved merged list, without finished passes; a list saved by 2.4.0 still loads in One satellite mode
 - [ ] Changing the chosen list clears the merged results; a new minimum re-filters the list (Next pass only recalculates), and a new range keeps the list until Calculate pass, as for one satellite
 - [ ] Changing the mode clears the results; after a restart nothing from the other mode is shown
+- [ ] Changing the chosen list during a calculation: the old results do not come back, and after a restart without Calculate pass no old merged list is shown
 - [ ] The widget behaves as M5 says
 - [ ] No clipping on the A6 (360 dp) in portrait and landscape, or in the tablet's two-pane list; light, dark and red night
 - [ ] TalkBack reads the mode control and the satellite name on each card
