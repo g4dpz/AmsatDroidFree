@@ -1,0 +1,22 @@
+# Manual test checklist: Passes for all my satellites
+
+At the default font size. Update once M1 to M7 are decided.
+
+- [ ] One satellite mode works exactly as in 2.4.0
+- [ ] Choosing the merged list replaces the Satellite picker with the chosen satellites and Change; the choice survives a restart
+- [ ] With an empty chosen list, the merged list says so and offers the chooser
+- [ ] Calculate pass lists the passes of every chosen satellite in time order, each card naming its satellite
+- [ ] Next pass only, 6, 12 and 24 hours give what M2 says
+- [ ] The minimum elevation picker hides low passes in the merged list
+- [ ] A satellite not in the current elements is left out, and a line says how many were left out
+- [ ] Old elements are flagged in one line
+- [ ] Cards turn orange and green, and leave the list when finished, as for one satellite
+- [ ] Tapping a pass opens its satellite in the sky view, Aim, map and Doppler; Back returns to the same place in the list
+- [ ] Long-press sets and clears an alert; the notification names the right satellite
+- [ ] On the tablet, the sky view beside the list shows the selected pass's satellite, and the card has the border
+- [ ] Rotating keeps the mode, the results and the selected pass
+- [ ] Restarting the app shows the saved merged list, without finished passes; a list saved by 2.4.0 still loads
+- [ ] Changing the chosen list, the range or the minimum clears the old results
+- [ ] The widget behaves as M5 says
+- [ ] No clipping on the A6 (360 dp) in portrait and landscape, or in the tablet's two-pane list; light, dark and red night
+- [ ] TalkBack reads the mode control and the satellite name on each card
