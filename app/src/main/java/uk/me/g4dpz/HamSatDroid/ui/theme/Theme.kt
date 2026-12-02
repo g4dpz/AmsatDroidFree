@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import uk.me.g4dpz.HamSatDroid.night.NightPalette
 import uk.me.g4dpz.HamSatDroid.night.ThemeMode
+import uk.me.g4dpz.HamSatDroid.ui.LocalDarkTheme
 import uk.me.g4dpz.HamSatDroid.ui.LocalRedNight
 
 private val LightColors = lightColorScheme()
@@ -47,7 +48,7 @@ fun HamSatDroidTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable ()
         }
         else -> if (dark) DarkColors else LightColors
     }
-    CompositionLocalProvider(LocalRedNight provides redNight) {
+    CompositionLocalProvider(LocalRedNight provides redNight, LocalDarkTheme provides (dark && !redNight)) {
         MaterialTheme(colorScheme = colorScheme, content = content)
     }
 }

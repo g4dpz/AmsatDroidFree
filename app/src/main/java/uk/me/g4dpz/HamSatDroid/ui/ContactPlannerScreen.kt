@@ -57,8 +57,7 @@ import uk.me.g4dpz.HamSatDroid.domain.PlannerItem
 import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardBorder
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardColorsFor
+import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Duration
 import java.time.Instant
@@ -86,7 +85,7 @@ fun ContactPlannerScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
     val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
-    val tickerState = rememberTicker(1_000L)
+    val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
     val passColors = passCardColors()
     val formats = rememberDisplayFormats()
     // Opening the station editor or another screen, or the app going to the background, stops the search

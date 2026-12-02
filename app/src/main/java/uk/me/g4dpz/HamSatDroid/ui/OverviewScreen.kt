@@ -52,13 +52,12 @@ import uk.me.g4dpz.HamSatDroid.domain.UpNowRow
 import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardBorder
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardColorsFor
+import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Instant
 
 /** How often the countdowns on the screen are redrawn. */
-private const val COUNTDOWN_TICK_MILLIS = 1_000L
+
 
 /**
  * Every satellite at once: those up now (with where to point) and the passes coming up in the next hours, sorted by
@@ -82,13 +81,12 @@ fun OverviewScreen(
     val snackbar = remember { SnackbarHostState() }
     val alerts = rememberAlertController(snackbar)
     val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
-    val tick = tickerState.value
-    val now = Instant.ofEpochMilli(tick)
+    
     val formats = rememberDisplayFormats()
     val passColors = passCardColors()
-    // Rebuilt only when the results or the filter change, or a pass ends (checked each second against `now`)
-    val upcoming = remember(state.results, state.minElevation, tick / 1000) {
-        OverviewRows.upcoming(state.results.values, state.minElevation, now)
+        // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
+    val upcoming by remember(state.results, state.minElevation) {
+        derivedStateOf { OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value)) }
     }
 
     Scaffold(
@@ -227,7 +225,15 @@ private fun UpNowCard(
     formats: DisplayFormats,
     onClick: (() -> Unit)?,
 ) {
-    val style = passColors.visible
+        // The card follows the same clock as its pill, so it greys out with "Ended" until the next refresh drops the row;
+    // a stationary satellite (no pass) is always up
+    val pass = row.pass
+    val timing by remember(pass, leadMinutes) {
+        derivedStateOf {
+            pass?.let { PassTiming.at(it.start, it.end, Instant.ofEpochMilli(tickerState.value), leadMinutes) } ?: PassTiming.VISIBLE
+        }
+    }
+    val style = passColors.forTiming(timing)
     Card(
         modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it },
         colors = passCardColorsFor(style),
@@ -247,8 +253,7 @@ private fun UpNowCard(
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                val pass = row.pass
-                if (pass != null) {
+                                if (pass != null) {
                     PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
                 } else {
                     AlwaysUpPill(passColors)

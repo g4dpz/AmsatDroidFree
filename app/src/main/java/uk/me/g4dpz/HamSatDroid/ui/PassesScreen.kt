@@ -86,8 +86,7 @@ import uk.me.g4dpz.HamSatDroid.ui.components.ChooseSatellitesBanner
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.LocationNotSetBanner
 import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardBorder
-import uk.me.g4dpz.HamSatDroid.ui.components.passCardColorsFor
+import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Instant
 import java.time.LocalDateTime
@@ -359,7 +358,7 @@ private fun PassesPane(
         val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
         val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
         // Kept as State<Long> rather than read here, so only each card's countdown pill recomposes every second.
-        val tickerState = rememberTicker(1_000L)
+        val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
         val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
                 // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the

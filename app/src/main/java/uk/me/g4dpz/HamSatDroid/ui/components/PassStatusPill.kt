@@ -4,8 +4,7 @@ package uk.me.g4dpz.HamSatDroid.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CardColors
-import androidx.compose.material3.CardDefaults
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -20,9 +19,12 @@ import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.domain.Countdown
 import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.ui.PassCardColors
-import uk.me.g4dpz.HamSatDroid.ui.PassCardStyle
+
 import java.time.Duration
 import java.time.Instant
+
+/** How often the countdown pills tick, on every screen that shows them. */
+const val COUNTDOWN_TICK_MILLIS = 1_000L
 
 /**
  * Live countdown pill for a pass or contact window. Reads [tickerState] in its own narrow scope so only this pill
@@ -44,13 +46,13 @@ fun PassCountdownPill(
     val now = Instant.ofEpochMilli(tickerState.value)
     val timing = PassTiming.at(start, end, now, leadMinutes)
     val style = colors.forTiming(timing)
-    val label = when (timing) {
-        PassTiming.VISIBLE -> stringResource(R.string.overview_los_in, Countdown.format(Duration.between(now, end)))
-        PassTiming.SOON, PassTiming.LATER ->
-            stringResource(R.string.overview_aos_in, Countdown.format(Duration.between(now, start)))
-        PassTiming.ENDED -> stringResource(R.string.pass_ended)
+        val target = PassTiming.countdownTarget(start, end, timing)
+    val label = when {
+        target == null -> stringResource(R.string.pass_ended)
+        timing == PassTiming.VISIBLE -> stringResource(R.string.overview_los_in, Countdown.format(Duration.between(now, target)))
+        else -> stringResource(R.string.overview_aos_in, Countdown.format(Duration.between(now, target)))
     }
-    StatusPill(label, style.pillContainer, style.pillContent, modifier)
+    StatusPill(label, style.pillContainer, style.pillContent, style.pillBorder, modifier)
 }
 
 /** Green pill for stationary (geostationary) satellites that remain above the horizon. */
@@ -58,8 +60,9 @@ fun PassCountdownPill(
 fun AlwaysUpPill(colors: PassCardColors, modifier: Modifier = Modifier) {
     StatusPill(
         text = stringResource(R.string.overview_always_up),
-        containerColor = colors.visible.pillContainer,
+                containerColor = colors.visible.pillContainer,
         contentColor = colors.visible.pillContent,
+        borderColor = colors.visible.pillBorder,
         modifier = modifier,
     )
 }
@@ -68,7 +71,8 @@ fun AlwaysUpPill(colors: PassCardColors, modifier: Modifier = Modifier) {
 private fun StatusPill(
     text: String,
     containerColor: Color,
-    contentColor: Color,
+        contentColor: Color,
+    borderColor: Color?,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -76,9 +80,13 @@ private fun StatusPill(
         shape = RoundedCornerShape(50),
         color = containerColor,
         contentColor = contentColor,
+        border = borderColor?.let { BorderStroke(1.5.dp, it) },
     ) {
+        // One line always: a long countdown ("AOS in 47:12:03") must not break the badge on a narrow pane
         Text(
             text = text,
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -86,14 +94,4 @@ private fun StatusPill(
     }
 }
 
-/** Card colours matching [style]. */
-@Composable
-fun passCardColorsFor(style: PassCardStyle): CardColors =
-    CardDefaults.cardColors(containerColor = style.container, contentColor = style.content)
 
-/** Selection border (2 dp primary) takes precedence; otherwise uses [style]'s red-night border if any. */
-fun passCardBorder(style: PassCardStyle, selected: Boolean, selectedColor: Color): BorderStroke? = when {
-    selected -> BorderStroke(2.dp, selectedColor)
-    style.border != null -> BorderStroke(1.dp, style.border)
-    else -> null
-}
