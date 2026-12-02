@@ -56,7 +56,7 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 1. A card SHALL be grey while its AOS is further away than the alert lead time in Settings, with a pill counting down to AOS ("AOS in 1:04:05"); and grey after its LOS, with a pill reading "Ended".
 2. From the alert lead time before AOS until AOS it SHALL be orange, with a pill counting down to AOS ("AOS in 3:17").
 3. From AOS until LOS it SHALL be green, with a pill counting down to LOS ("LOS in 12:34").
-4. The states SHALL change on their own, without recalculating, while the list is on screen. The countdown SHALL tick once a second while a card in the list is orange or green; otherwise the list SHALL be redrawn only when the next card is due to change state.
+4. The states SHALL change on their own, without recalculating, while the list is on screen. The pills SHALL count down once a second (grey cards count down to AOS too, P9); each tick SHALL redraw only the pills and the card colours, not the whole screen.
 5. In red night mode the cards SHALL use shades of red only. The orange and green states SHALL differ in more than colour: the orange pill is an outline and the green pill is filled, and the green card is brighter than the others. The pill's words carry the state.
 6. Text on cards and pills SHALL have a contrast of at least 4.5:1 against its background in the light and dark themes. In red night it SHALL be at least 3:1, because a red-only palette cannot reach more than 5.25:1 even against black.
 7. A screen reader SHALL read the pill as words ("AOS in 3:17", "LOS in 12:34", "Ended").
