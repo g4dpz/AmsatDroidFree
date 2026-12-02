@@ -5,8 +5,8 @@ Run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` after e
 The trial branch `try/pass-card` has a first version of tasks 1.1, 1.2 and 2.1 ("tried" below). Nothing from it is on master: each task is ticked only when its code is merged, with its own review and tests.
 
 - [ ] 1. The card
-  - [ ] 1.1 `PassCardState` and `PassCardStates.of` with tests at each boundary (tried)
-    - _Requirements: 2.1 to 2.3_
+    - [x] 1.1 `PassTiming` and `PassTiming.at(start, end, now, leadMinutes)` with tests at each boundary (#99; replaces the trial's `PassCardState`)
+    - _Requirements: 2.1 to 2.3, P9_
   - [ ] 1.2 Pill text and next state change as a pure function, with unit tests
     - _Requirements: 2.2, 2.3, 2.4, 2.7_
   - [ ] 1.3 `PassCardView`: times line, duration and maximum elevation, azimuths, bell, pill, colours from `PassCardColors` by theme mode, border for the selected card (tried, with the old colours)
