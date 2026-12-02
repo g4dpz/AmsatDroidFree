@@ -62,7 +62,7 @@ The 15 November draft had answers to some of these; they were given before Choos
 5. Satellites that cannot be calculated (bad elements, never rises, not in the current elements) SHALL be left out, and one line SHALL say how many were left out.
 6. Geostationary satellites SHALL follow M4.
 7. Elements older than the stale limit (`ElementAge`) SHALL be flagged in one line naming up to three satellites and a count of any more.
-8. The range and minimum elevation pickers SHALL behave in the merged list as they do for one satellite today: a new minimum re-filters a ranged list and recalculates Next pass only; a new range keeps the list until Calculate pass. WHEN the chosen list changes THEN any calculation in progress SHALL be cancelled so it cannot fill the list again, and the old merged results SHALL be cleared and the saved results deleted, until Calculate pass is pressed. One satellite mode SHALL keep its 2.4.0 behaviour.
+8. The range and minimum elevation pickers SHALL behave in the merged list as they do for one satellite today: a new minimum re-filters a ranged list and recalculates Next pass only; a new range keeps the list until Calculate pass. WHEN the chosen list changes with the merged list chosen THEN any calculation in progress SHALL be cancelled so it cannot fill the list again, and the old merged results SHALL be cleared and the saved results deleted, until Calculate pass is pressed. One satellite mode SHALL keep its 2.4.0 behaviour.
 9. A new calculation SHALL show its list from the top (pass-card layout Requirement 3.2).
 
 ## Requirement 3: Working a pass from the merged list

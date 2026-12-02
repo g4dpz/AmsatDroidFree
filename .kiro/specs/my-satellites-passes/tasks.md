@@ -6,7 +6,7 @@ No task starts before David has answered M1 to M7 and this spec is updated. Run 
   - [ ] 1.1 `MergedPassCalculator` (parallel, merged by AOS, Next pass only per M2, minimum elevation, left-out count, stale list), with tests against `PassCalculator`
     - _Requirements: 2.1, 2.3 to 2.7, 6.1, 6.2_
 - [ ] 2. State and storage
-  - [ ] 2.1 `passesMode` setting, `AppUiState.mode`, calculation in both modes, on a change of the chosen list or of the mode: the calculation in progress cancelled (its generation no longer current, so it cannot fill the list or save), the results cleared and the saved file deleted
+  - [ ] 2.1 `passesMode` setting, `AppUiState.mode`, calculation in both modes, on a change of mode, and on a change of the chosen list in `MINE` mode only (in `ONE` mode editing the chooser leaves the single-satellite results alone, as in 2.4.0): the calculation in progress cancelled (its generation no longer current, so it cannot fill the list or save), the results cleared and the saved file deleted
     - _Requirements: 1.1, 2.8, 2.9, 4.3_
   - [ ] 2.2 `PassStore` schema 2, reading schema 1
     - _Requirements: 4_
