@@ -38,6 +38,21 @@ class OverviewRowsTest {
     }
 
     @Test
+    fun `a pass in progress shown under Up now is not listed again`() {
+        // The ISS pass started 6 minutes ago; with the ISS under Up now it appears there only (seen 2 Dec 2026, SO-50)
+        val rows = OverviewRows.upcoming(all, 0, t0, upNow = setOf(25544))
+        assertEquals(listOf(30L, 90L, 150L), rows.map { Duration.between(t0, it.start).toMinutes() })
+        // its next pass, not in progress, is still listed
+        assertTrue(rows.any { it.satName == "ISS" })
+    }
+
+    @Test
+    fun `a pass in progress not shown under Up now stays in the list`() {
+        val rows = OverviewRows.upcoming(all, 0, t0, upNow = setOf(43700))
+        assertEquals(-6L, Duration.between(t0, rows.first().start).toMinutes())
+    }
+
+    @Test
     fun `upcoming drops passes that have ended`() {
         val rows = OverviewRows.upcoming(all, 0, t0.plusSeconds(5 * 60))
         assertTrue(rows.none { it.satName == "ISS" && it.start.isBefore(t0) })

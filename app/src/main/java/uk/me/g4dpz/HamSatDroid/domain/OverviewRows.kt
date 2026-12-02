@@ -21,10 +21,21 @@ object OverviewRows {
      * Every pass that has not yet ended at [now] and reaches at least [minElevationDeg], from every satellite, sorted
      * by AOS (then by name, so equal times keep a stable order).
      */
-    fun upcoming(results: Collection<OverviewItem.Result>, minElevationDeg: Int, now: Instant): List<PassSummary> =
+    /**
+     * The passes to come, and in progress, of every satellite, by AOS. A pass in progress of a satellite in [upNow]
+     * (the satellites shown under "Up now") is left out: it is already on screen there, and two identical green cards
+     * looked like a duplicate. One in progress that is not under "Up now" stays, so it is never hidden from both.
+     */
+    fun upcoming(
+        results: Collection<OverviewItem.Result>,
+        minElevationDeg: Int,
+        now: Instant,
+        upNow: Set<Int> = emptySet(),
+    ): List<PassSummary> =
         results.asSequence()
             .flatMap { it.passes.asSequence() }
             .filter { !it.isOver(now) && it.maxElevationDeg >= minElevationDeg }
+            .filterNot { it.isInProgress(now) && it.catnum in upNow }
             .sortedWith(compareBy<PassSummary> { it.start }.thenBy { it.satName })
             .toList()
 

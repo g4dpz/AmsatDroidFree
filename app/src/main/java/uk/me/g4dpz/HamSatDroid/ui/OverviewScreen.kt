@@ -2,7 +2,6 @@
 package uk.me.g4dpz.HamSatDroid.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -85,8 +84,12 @@ fun OverviewScreen(
     val formats = rememberDisplayFormats()
     val passColors = passCardColors()
         // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
-    val upcoming by remember(state.results, state.minElevation) {
-        derivedStateOf { OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value)) }
+    // A pass in progress already shown under Up now is not listed again below it
+    val upNowShown = upNow.filter { it.catnum in state.results }.map { it.catnum }.toSet()
+    val upcoming by remember(state.results, state.minElevation, upNowShown) {
+        derivedStateOf {
+            OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value), upNowShown)
+        }
     }
 
     Scaffold(
@@ -184,7 +187,10 @@ fun OverviewScreen(
             items(upNow.filter { it.catnum in state.results }, key = { "now-${it.catnum}" }) { row ->
                 UpNowCard(
                     row, alertLeadMinutes, tickerState, passColors, formats,
+                    hasAlert = row.pass?.let { alerts.hasAlert(it) } ?: false,
                     onClick = row.pass?.let { pass -> { onOpenPass(pass) } },
+                    // The pass in progress is shown here only, so its alert is set and cleared here, as in the list
+                    onLongClick = row.pass?.let { pass -> { alerts.toggle(pass) } },
                 )
             }
 
@@ -216,6 +222,7 @@ private fun SectionHeading(text: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UpNowCard(
     row: UpNowRow,
@@ -223,9 +230,11 @@ private fun UpNowCard(
     tickerState: State<Long>,
     passColors: PassCardColors,
     formats: DisplayFormats,
+    hasAlert: Boolean,
     onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?,
 ) {
-        // The card follows the same clock as its pill, so it greys out with "Ended" until the next refresh drops the row;
+    // The card follows the same clock as its pill, so it greys out with "Ended" until the next refresh drops the row;
     // a stationary satellite (no pass) is always up
     val pass = row.pass
     val timing by remember(pass, leadMinutes) {
@@ -235,7 +244,9 @@ private fun UpNowCard(
     }
     val style = passColors.forTiming(timing)
     Card(
-        modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it },
+        modifier = Modifier.fillMaxWidth().let {
+            if (onClick != null) it.combinedClickable(onClick = onClick, onLongClick = onLongClick) else it
+        },
         colors = passCardColorsFor(style),
         border = passCardBorder(style, selected = false, selectedColor = MaterialTheme.colorScheme.primary),
     ) {
@@ -245,6 +256,13 @@ private fun UpNowCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            if (hasAlert) {
+                Icon(
+                    Icons.Filled.Notifications,
+                    contentDescription = stringResource(R.string.alert_bell),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     stringResource(
