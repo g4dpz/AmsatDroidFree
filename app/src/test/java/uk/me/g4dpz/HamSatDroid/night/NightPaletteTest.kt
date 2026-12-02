@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.me.g4dpz.HamSatDroid.ui.ChartColors
+import uk.me.g4dpz.HamSatDroid.ui.PassCardColors
 
 class NightPaletteTest {
 
@@ -86,5 +87,20 @@ class NightPaletteTest {
         val white = floatArrayOf(1f, 1f, 1f, 1f)
         val red = (0 until 4).sumOf { (m[it] * white[it]).toDouble() }
         assertEquals(0.5, red, 1e-6)
+    }
+
+    @Test
+    fun `red night pass card colours are shades of red and ordered by brightness`() {
+        val c = PassCardColors.RedNight
+        for ((stateName, style) in listOf("visible" to c.visible, "soon" to c.soon, "neutral" to c.neutral)) {
+            assertRedOnly("$stateName.container", style.container)
+            assertRedOnly("$stateName.content", style.content)
+            assertRedOnly("$stateName.pillContainer", style.pillContainer)
+            assertRedOnly("$stateName.pillContent", style.pillContent)
+            style.border?.let { assertRedOnly("$stateName.border", it) }
+        }
+        assertTrue("visible card brighter than soon", c.visible.container.red > c.soon.container.red)
+        assertTrue("soon card brighter than neutral", c.soon.container.red > c.neutral.container.red)
+        assertTrue("visible pill brighter than soon pill", c.visible.pillContainer.red > c.soon.pillContainer.red)
     }
 }

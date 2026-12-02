@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -54,6 +53,8 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +72,7 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
@@ -78,10 +80,15 @@ import uk.me.g4dpz.HamSatDroid.domain.ElementAge
 import uk.me.g4dpz.HamSatDroid.domain.PassFilter
 import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
+import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
 import uk.me.g4dpz.HamSatDroid.ui.components.ChooseSatellitesBanner
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.LocationNotSetBanner
+import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
+import uk.me.g4dpz.HamSatDroid.ui.components.passCardBorder
+import uk.me.g4dpz.HamSatDroid.ui.components.passCardColorsFor
+import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -349,6 +356,11 @@ private fun PassesPane(
 ) {
     BoxWithConstraints(modifier) {
         val minElevation by viewModel.minElevation.collectAsStateWithLifecycle()
+        val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
+        val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
+        // Kept as State<Long> rather than read here, so only each card's countdown pill recomposes every second.
+        val tickerState = rememberTicker(1_000L)
+        val passColors = passCardColors()
         val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
                 // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
@@ -381,6 +393,9 @@ private fun PassesPane(
             items(visible, key = { it.id }) { pass ->
                 PassCard(
                     pass, formats,
+                    leadMinutes = alertLeadMinutes,
+                    tickerState = tickerState,
+                    passColors = passColors,
                     selected = highlightSelection && pass.id == state.selectedPassId,
                     belowMinimum = minElevation.takeIf { PassFilter.isBelowMinimum(pass, it) },
                     hasAlert = alerts.hasAlert(pass),
@@ -546,6 +561,9 @@ private fun PassesControls(
 private fun PassCard(
     pass: PassSummary,
     formats: DisplayFormats,
+    leadMinutes: Int,
+    tickerState: State<Long>,
+    passColors: PassCardColors,
     selected: Boolean,
     hasAlert: Boolean,
     onClick: () -> Unit,
@@ -553,30 +571,37 @@ private fun PassCard(
     /** The minimum elevation this pass is below, when it is listed only because it is selected; else null. */
     belowMinimum: Int? = null,
 ) {
+    // Recomputes the card tint only when the pass crosses a timing boundary (LATER -> SOON -> VISIBLE -> ENDED).
+    val timing by remember(pass.start, pass.end, leadMinutes) {
+        derivedStateOf { PassTiming.at(pass.start, pass.end, Instant.ofEpochMilli(tickerState.value), leadMinutes) }
+    }
+    val style = passColors.forTiming(timing)
     Card(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        } else {
-            CardDefaults.cardColors()
-        },
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected, MaterialTheme.colorScheme.primary),
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (line in pass.lines(formats)) Text(line, style = MaterialTheme.typography.bodyMedium)
-                if (belowMinimum != null) {
-                    Text(
-                        stringResource(R.string.pass_below_minimum, belowMinimum),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
+                if (hasAlert) {
+                    Icon(
+                        Icons.Filled.Notifications,
+                        contentDescription = stringResource(R.string.alert_bell),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
-            if (hasAlert) {
-                Icon(
-                    Icons.Filled.Notifications,
-                    contentDescription = stringResource(R.string.alert_bell),
-                    tint = MaterialTheme.colorScheme.primary,
+            for (line in pass.lines(formats)) Text(line, style = MaterialTheme.typography.bodyMedium)
+            if (belowMinimum != null) {
+                Text(
+                    stringResource(R.string.pass_below_minimum, belowMinimum),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = style.content.copy(alpha = 0.78f),
                 )
             }
         }
