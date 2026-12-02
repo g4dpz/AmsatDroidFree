@@ -75,6 +75,9 @@ data class ChartColors(
 /** True while the red night theme is active; set by `HamSatDroidTheme`, so the charts use [ChartColors.RedNight]. */
 val LocalRedNight = staticCompositionLocalOf { false }
 
+/** Whether the app's theme is dark (the dark theme, or the system's dark mode); false for light and red night. */
+val LocalDarkTheme = staticCompositionLocalOf { false }
+
 @Composable
 fun chartColors(): ChartColors = when {
     LocalRedNight.current -> ChartColors.RedNight

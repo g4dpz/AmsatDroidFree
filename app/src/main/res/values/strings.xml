@@ -162,7 +162,6 @@
     <string name="overview_los_in">LOS in %1$s</string>
     <string name="overview_always_up">Always up</string>
     <string name="overview_aos_in">AOS in %1$s</string>
-    <string name="overview_aos_ago">AOS %1$s ago</string>
     <string name="overview_pass_line">AOS %1$s · %2$s min · max %3$s°</string>
 
     <!-- Pass alerts -->
@@ -215,6 +214,7 @@
     <string name="passes_min_elevation_filter">Passes reaching at least %1$d°</string>
     <string name="passes_none_reach_minimum">No pass in this range reaches %1$d°. Choose a lower minimum elevation to see them.</string>
     <string name="pass_below_minimum">Below the %1$d° minimum (shown because it is selected)</string>
+    <string name="pass_ended">Ended</string>
     <string name="header_stationary_up">%1$s is stationary in the sky (geostationary), so it has no passes. From your location it is always up, at azimuth %2$s°, elevation %3$s°. The sky view shows where to point.</string>
     <string name="header_stationary_down">%1$s is stationary in the sky (geostationary) and below the horizon at your location, so it can never be seen from here.</string>
     <string name="header_bad_elements">The orbital elements for this satellite could not be used.</string>

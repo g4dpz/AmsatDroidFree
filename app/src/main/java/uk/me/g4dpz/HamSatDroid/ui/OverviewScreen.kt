@@ -30,28 +30,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
-import uk.me.g4dpz.HamSatDroid.domain.Countdown
 import uk.me.g4dpz.HamSatDroid.domain.OverviewRows
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
+import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.domain.UpNowRow
+import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
+import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
+import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
-import java.time.Duration
 import java.time.Instant
 
 /** How often the countdowns on the screen are redrawn. */
-private const val COUNTDOWN_TICK_MILLIS = 1_000L
+
 
 /**
  * Every satellite at once: those up now (with where to point) and the passes coming up in the next hours, sorted by
@@ -70,14 +76,17 @@ fun OverviewScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val upNow by viewModel.upNow.collectAsStateWithLifecycle()
+    val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
+    val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val alerts = rememberAlertController(snackbar)
-    val tick by rememberTicker(COUNTDOWN_TICK_MILLIS)
-    val now = Instant.ofEpochMilli(tick)
+    val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
+    
     val formats = rememberDisplayFormats()
-    // Rebuilt only when the results or the filter change, or a pass ends (checked each second against `now`)
-    val upcoming = remember(state.results, state.minElevation, tick / 1000) {
-        OverviewRows.upcoming(state.results.values, state.minElevation, now)
+    val passColors = passCardColors()
+        // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
+    val upcoming by remember(state.results, state.minElevation) {
+        derivedStateOf { OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value)) }
     }
 
     Scaffold(
@@ -173,7 +182,10 @@ fun OverviewScreen(
             }
             // The up-now rows refresh every few seconds; until then, drop any satellite no longer in the results
             items(upNow.filter { it.catnum in state.results }, key = { "now-${it.catnum}" }) { row ->
-                UpNowCard(row, now, formats, onClick = row.pass?.let { pass -> { onOpenPass(pass) } })
+                UpNowCard(
+                    row, alertLeadMinutes, tickerState, passColors, formats,
+                    onClick = row.pass?.let { pass -> { onOpenPass(pass) } },
+                )
             }
 
             item(key = "upcoming-title") {
@@ -186,7 +198,7 @@ fun OverviewScreen(
             }
             items(upcoming, key = { it.id }) { pass ->
                 UpcomingCard(
-                    pass, now, formats, hasAlert = alerts.hasAlert(pass),
+                    pass, alertLeadMinutes, tickerState, passColors, formats, hasAlert = alerts.hasAlert(pass),
                     onClick = { onOpenPass(pass) }, onLongClick = { alerts.toggle(pass) },
                 )
             }
@@ -205,15 +217,35 @@ private fun SectionHeading(text: String) {
 }
 
 @Composable
-private fun UpNowCard(row: UpNowRow, now: Instant, formats: DisplayFormats, onClick: (() -> Unit)?) {
-    Card(modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }) {
+private fun UpNowCard(
+    row: UpNowRow,
+    leadMinutes: Int,
+    tickerState: State<Long>,
+    passColors: PassCardColors,
+    formats: DisplayFormats,
+    onClick: (() -> Unit)?,
+) {
+        // The card follows the same clock as its pill, so it greys out with "Ended" until the next refresh drops the row;
+    // a stationary satellite (no pass) is always up
+    val pass = row.pass
+    val timing by remember(pass, leadMinutes) {
+        derivedStateOf {
+            pass?.let { PassTiming.at(it.start, it.end, Instant.ofEpochMilli(tickerState.value), leadMinutes) } ?: PassTiming.VISIBLE
+        }
+    }
+    val style = passColors.forTiming(timing)
+    Card(
+        modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it },
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected = false, selectedColor = MaterialTheme.colorScheme.primary),
+    ) {
         Row(
             modifier = Modifier.padding(12.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     stringResource(
                         R.string.overview_az_el,
@@ -221,11 +253,11 @@ private fun UpNowCard(row: UpNowRow, now: Instant, formats: DisplayFormats, onCl
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    row.los?.let { stringResource(R.string.overview_los_in, Countdown.format(Duration.between(now, it))) }
-                        ?: stringResource(R.string.overview_always_up),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                                if (pass != null) {
+                    PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
+                } else {
+                    AlwaysUpPill(passColors)
+                }
             }
         }
     }
@@ -235,20 +267,25 @@ private fun UpNowCard(row: UpNowRow, now: Instant, formats: DisplayFormats, onCl
 @Composable
 private fun UpcomingCard(
     pass: PassSummary,
-    now: Instant,
+    leadMinutes: Int,
+    tickerState: State<Long>,
+    passColors: PassCardColors,
     formats: DisplayFormats,
     hasAlert: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val countdown = if (pass.start.isAfter(now)) {
-        stringResource(R.string.overview_aos_in, Countdown.format(Duration.between(now, pass.start)))
-    } else {
-        stringResource(R.string.overview_aos_ago, Countdown.format(Duration.between(pass.start, now)))
+    val timing by remember(pass.start, pass.end, leadMinutes) {
+        derivedStateOf { PassTiming.at(pass.start, pass.end, Instant.ofEpochMilli(tickerState.value), leadMinutes) }
     }
-    Card(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    val style = passColors.forTiming(timing)
+    Card(
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected = false, selectedColor = MaterialTheme.colorScheme.primary),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     pass.satName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
@@ -258,10 +295,9 @@ private fun UpcomingCard(
                         Icons.Filled.Notifications,
                         contentDescription = stringResource(R.string.alert_bell),
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 8.dp),
                     )
                 }
-                Text(countdown, style = MaterialTheme.typography.bodyMedium)
+                PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
             }
             Text(
                 stringResource(

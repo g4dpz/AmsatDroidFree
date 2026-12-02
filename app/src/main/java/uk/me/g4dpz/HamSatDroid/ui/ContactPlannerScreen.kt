@@ -30,9 +30,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,13 +47,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.SavedStation
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.domain.MutualWindow
+import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.domain.PlannerItem
+import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
+import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
+import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
+import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Duration
+import java.time.Instant
 
 /** Wide screens keep the content this wide, centred, as the setup guide does. */
 private val MAX_CONTENT_WIDTH = 600.dp
@@ -72,7 +83,15 @@ fun ContactPlannerScreen(
     onChooseSatellites: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
+    val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
+    val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
+        val passColors = passCardColors()
     val formats = rememberDisplayFormats()
+    // A window that has finished goes from the list (checked each tick; the list redraws only when it changes)
+    val windows by remember(state.windows) {
+        derivedStateOf { state.windows.filter { it.end.isAfter(Instant.ofEpochMilli(tickerState.value)) } }
+    }
     // Opening the station editor or another screen, or the app going to the background, stops the search
     LifecycleStartEffect(viewModel) {
         viewModel.onStart()
@@ -124,7 +143,7 @@ fun ContactPlannerScreen(
                         )
                     }
                 }
-                if (state.chosen != null) resultItems(state, viewModel, formats)
+                if (state.chosen != null) resultItems(state, windows, viewModel, formats, alertLeadMinutes, tickerState, passColors)
             }
         }
     }
@@ -268,8 +287,13 @@ private fun StatusLine(state: PlannerUiState) {
 /** The results: stationary satellites usable now first, then the windows, or a message when there are none. */
 private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
     state: PlannerUiState,
+    /** [PlannerUiState.windows] less those that have finished */
+    windows: List<MutualWindow>,
     viewModel: ContactPlannerViewModel,
     formats: DisplayFormats,
+    leadMinutes: Int,
+    tickerState: State<Long>,
+    passColors: PassCardColors,
 ) {
     item(key = "results-title") { SectionHeading(stringResource(R.string.planner_section_results)) }
     if (state.usableNow.isNotEmpty()) {
@@ -280,11 +304,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        items(state.usableNow, key = { "usable-${it.catnum}" }) { UsableNowCard(it, formats) }
+        items(state.usableNow, key = { "usable-${it.catnum}" }) { UsableNowCard(it, formats, passColors) }
     }
-    items(state.windows, key = { "${it.catnum}-${it.start.toEpochMilli()}" }) { window ->
+    items(windows, key = { "${it.catnum}-${it.start.toEpochMilli()}" }) { window ->
         val open = state.expanded == (window.catnum to window.start)
-        WindowCard(window, showName = state.allSatellites, formats, expanded = open, onClick = { viewModel.toggleDetail(window) }) {
+        WindowCard(
+            window, showName = state.allSatellites, formats, leadMinutes, tickerState, passColors,
+            expanded = open, onClick = { viewModel.toggleDetail(window) },
+        ) {
             WindowDetail(
                 window, state.timeline, state.homeLocator, state.chosen?.displayName.orEmpty(), formats,
             )
@@ -292,7 +319,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
     }
     // With My satellites and nothing to search, the line under the scope buttons already says why
     val nothingToSearch = state.allSatellites && state.myCount - state.myMissing == 0
-    if (state.done && state.windows.isEmpty() && state.usableNow.isEmpty() && !nothingToSearch) {
+    if (state.done && windows.isEmpty() && state.usableNow.isEmpty() && !nothingToSearch) {
         item(key = "none") {
             val distance = state.distanceKm
             Text(
@@ -308,10 +335,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
 }
 
 @Composable
-private fun UsableNowCard(item: PlannerItem.UsableNow, formats: DisplayFormats) {
-    Card(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+private fun UsableNowCard(item: PlannerItem.UsableNow, formats: DisplayFormats, passColors: PassCardColors) {
+    val style = passColors.visible
+    Card(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected = false, selectedColor = MaterialTheme.colorScheme.primary),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                AlwaysUpPill(passColors)
+            }
             Text(
                 stringResource(
                     R.string.planner_usable_now_line,
@@ -333,6 +368,9 @@ private fun WindowCard(
     window: MutualWindow,
     showName: Boolean,
     formats: DisplayFormats,
+    leadMinutes: Int,
+    tickerState: State<Long>,
+    passColors: PassCardColors,
     expanded: Boolean,
     onClick: () -> Unit,
     detail: @Composable () -> Unit,
@@ -340,7 +378,15 @@ private fun WindowCard(
     val minutes = Duration.between(window.start, window.end).seconds / 60.0
     val stateText = stringResource(if (expanded) R.string.planner_detail_shown else R.string.planner_detail_hidden)
     val toggleLabel = stringResource(if (expanded) R.string.planner_detail_hide else R.string.planner_detail_show)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val timing by remember(window.start, window.end, leadMinutes) {
+        derivedStateOf { PassTiming.at(window.start, window.end, Instant.ofEpochMilli(tickerState.value), leadMinutes) }
+    }
+    val style = passColors.forTiming(timing)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected = false, selectedColor = MaterialTheme.colorScheme.primary),
+    ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Only the summary is the button, and a screen reader reads it as one thing. The detail under it stays
             // separate, so its pieces (and the mode picker in it) are reached one by one; a clickable Card would merge
@@ -350,9 +396,16 @@ private fun WindowCard(
                     .fillMaxWidth()
                     .clickable(onClickLabel = toggleLabel, role = Role.Button, onClick = onClick)
                     .semantics(mergeDescendants = true) { stateDescription = stateText },
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (showName) Text(window.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                if (showName) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(window.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        PassCountdownPill(window.start, window.end, leadMinutes, tickerState, passColors)
+                    }
+                } else {
+                    PassCountdownPill(window.start, window.end, leadMinutes, tickerState, passColors)
+                }
                 Text(
                     stringResource(
                         R.string.planner_window_when,
