@@ -25,7 +25,7 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
   - **Green**, "LOS in 12:34", while the satellite is up (AOS to LOS): the pill counts down to LOS (O1);
   - **Orange**, "AOS in 3:17", from the alert lead time in Settings before AOS (5, 10, 15 or 30 minutes) until AOS, so the card agrees with the alert (O2, O3);
     - **Grey** before that, information only, with no pill (2 Dec 2026, "only show the pill when time < alert pass time");
-  - **Grey**, "Ended", after LOS (O6).
+    - **Gone** after LOS: a finished pass or contact window is removed from the list (O6; 2 Dec 2026, "if a pass has finished, then hide the card").
   The same colours and pills are used on the All satellites screen and in the Contact planner (each contact window; a satellite usable now shows "Always up"), not only on the passes list.
 - P8. **Default font size only.** Large font sizes are not supported (David, 20 Nov 2026), so layouts are checked at the default font size.
 
@@ -36,7 +36,7 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 - O3. *(Settled by P9.)* Every pass within 5 minutes of AOS turns orange. With one satellite shown, that is at most one card at a time; the merged list of several satellites could have more.
 - O4. The duration keeps one decimal ("19.8 min"), as today; Peter's card shows whole minutes ("42 min").
 - O5. Element age on the card, as on Peter's 24 November card, or not (P6).
-- O6. *(Settled by P9: an "Ended" pill.)* A pass that is already over (seen when a saved list is shown again hours later) is grey like a pass to come. Alternatives: a dimmed card, a "Finished" pill, or leaving finished passes out.
+- O6. *(Settled by P9: finished passes are removed.)* A pass that is already over (seen when a saved list is shown again hours later) is grey like a pass to come. Alternatives: a dimmed card, a "Finished" pill, or leaving finished passes out.
 - O7. The day heading scrolls away with the list, so after a few scrolls the cards show times but no day. Alternative: a heading that stays at the top until the next day's heading pushes it off.
 - O8. The cards keep their labels ("Duration: 19.8 min", "AOS azimuth: 200°"). Alternative: a shorter form without labels, such as "19.8 min · 25.0°".
 
@@ -53,7 +53,7 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 
 **User story:** As an operator, I want to see straight away which pass is about to start and which is overhead.
 
-1. A card SHALL be grey, with no pill, while its AOS is further away than the alert lead time in Settings; and grey after its LOS, with a pill reading "Ended".
+1. A card SHALL be grey, with no pill, while its AOS is further away than the alert lead time in Settings; and it SHALL be removed from the list at its LOS, while the list is on screen.
 2. From the alert lead time before AOS until AOS it SHALL be orange, with a pill counting down to AOS ("AOS in 3:17").
 3. From AOS until LOS it SHALL be green, with a pill counting down to LOS ("LOS in 12:34").
 4. The states SHALL change on their own, without recalculating, while the list is on screen. The pills SHALL count down once a second; each tick SHALL redraw only the pills and the card colours, not the whole screen.
