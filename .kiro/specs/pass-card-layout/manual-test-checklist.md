@@ -4,7 +4,7 @@ At the default font size (large font sizes are not supported).
 
 - [ ] Passes are grouped under day headings with the weekday ("Tuesday, 24 November 2026")
 - [ ] Each card shows "22:04 to 22:24" in bold, then duration and maximum elevation, then the AOS and LOS azimuths
-- [ ] A pass further away than the alert lead time is grey with an "AOS in" countdown
+- [ ] A pass further away than the alert lead time is grey with no pill
 - [ ] At the alert lead time before AOS (try 5 and 15 minutes in Settings) the card turns orange, counting down to AOS second by second
 - [ ] At AOS the card turns green and the pill counts down to LOS ("LOS in"); at LOS it turns grey and says "Ended"
 - [ ] All satellites and the Contact planner's contact windows use the same colours and pills; a satellite usable now in the planner says "Always up"
