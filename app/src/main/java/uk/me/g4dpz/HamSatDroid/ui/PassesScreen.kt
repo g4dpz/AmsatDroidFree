@@ -361,8 +361,17 @@ private fun PassesPane(
         // Kept as State<Long> rather than read here, so only each card's countdown pill recomposes every second.
         val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
-        val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
-                // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
+                val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
+        // Only the passes that reach the minimum elevation, plus the selected one, and none that has finished: a pass
+        // that ends while the list is open goes from it (checked each tick; the list redraws only when it changes).
+        // Nothing is removed from the state.
+        val visible by remember(state.passes, minElevation, state.selectedPassId) {
+            derivedStateOf {
+                val now = Instant.ofEpochMilli(tickerState.value)
+                PassFilter.visible(state.passes, minElevation, state.selectedPassId).filter { !it.isOver(now) }
+            }
+        }
+        // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
         val density = LocalDensity.current
         // Measured afresh when the pane is resized (rotation, a fold, split screen)
@@ -378,8 +387,7 @@ private fun PassesPane(
             }
         }
         val passes: LazyListScope.() -> Unit = {
-            // Only the passes that reach the minimum elevation, plus the selected one; nothing is removed from the state.
-            val visible = PassFilter.visible(state.passes, minElevation, state.selectedPassId)
+            
             if ((state.hoursAhead > 0 || state.header is PassHeader.Restored) && minElevation > 0 && state.passes.isNotEmpty() &&
                 state.passes.none { it.maxElevationDeg >= minElevation }
             ) {

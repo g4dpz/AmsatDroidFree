@@ -86,8 +86,12 @@ fun ContactPlannerScreen(
     val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
     val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
     val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
-    val passColors = passCardColors()
+        val passColors = passCardColors()
     val formats = rememberDisplayFormats()
+    // A window that has finished goes from the list (checked each tick; the list redraws only when it changes)
+    val windows by remember(state.windows) {
+        derivedStateOf { state.windows.filter { it.end.isAfter(Instant.ofEpochMilli(tickerState.value)) } }
+    }
     // Opening the station editor or another screen, or the app going to the background, stops the search
     LifecycleStartEffect(viewModel) {
         viewModel.onStart()
@@ -139,7 +143,7 @@ fun ContactPlannerScreen(
                         )
                     }
                 }
-                if (state.chosen != null) resultItems(state, viewModel, formats, alertLeadMinutes, tickerState, passColors)
+                if (state.chosen != null) resultItems(state, windows, viewModel, formats, alertLeadMinutes, tickerState, passColors)
             }
         }
     }
@@ -283,6 +287,8 @@ private fun StatusLine(state: PlannerUiState) {
 /** The results: stationary satellites usable now first, then the windows, or a message when there are none. */
 private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
     state: PlannerUiState,
+    /** [PlannerUiState.windows] less those that have finished */
+    windows: List<MutualWindow>,
     viewModel: ContactPlannerViewModel,
     formats: DisplayFormats,
     leadMinutes: Int,
@@ -300,7 +306,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
         }
         items(state.usableNow, key = { "usable-${it.catnum}" }) { UsableNowCard(it, formats, passColors) }
     }
-    items(state.windows, key = { "${it.catnum}-${it.start.toEpochMilli()}" }) { window ->
+    items(windows, key = { "${it.catnum}-${it.start.toEpochMilli()}" }) { window ->
         val open = state.expanded == (window.catnum to window.start)
         WindowCard(
             window, showName = state.allSatellites, formats, leadMinutes, tickerState, passColors,
@@ -313,7 +319,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
     }
     // With My satellites and nothing to search, the line under the scope buttons already says why
     val nothingToSearch = state.allSatellites && state.myCount - state.myMissing == 0
-    if (state.done && state.windows.isEmpty() && state.usableNow.isEmpty() && !nothingToSearch) {
+    if (state.done && windows.isEmpty() && state.usableNow.isEmpty() && !nothingToSearch) {
         item(key = "none") {
             val distance = state.distanceKm
             Text(
