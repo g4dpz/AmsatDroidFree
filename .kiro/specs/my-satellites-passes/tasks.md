@@ -6,8 +6,8 @@ No task starts before David has answered M1 to M7 and this spec is updated. Run 
   - [ ] 1.1 `MergedPassCalculator` (parallel, merged by AOS, Next pass only per M2, minimum elevation, left-out count, stale list), with tests against `PassCalculator`
     - _Requirements: 2.1, 2.3 to 2.7, 6.1, 6.2_
 - [ ] 2. State and storage
-  - [ ] 2.1 `passesMode` setting, `AppUiState.mode`, calculation in both modes, results cleared on a change of list, range or minimum
-    - _Requirements: 1.1, 2.8, 2.9_
+  - [ ] 2.1 `passesMode` setting, `AppUiState.mode`, calculation in both modes, merged results cleared on a change of list, results cleared and the saved file deleted on a change of mode
+    - _Requirements: 1.1, 2.8, 2.9, 4.3_
   - [ ] 2.2 `PassStore` schema 2, reading schema 1
     - _Requirements: 4_
   - [ ] 2.3 The selected pass's satellite for the sky view, Aim, map and Doppler (M6)

@@ -62,7 +62,7 @@ The 15 November draft had answers to some of these; they were given before Choos
 5. Satellites that cannot be calculated (bad elements, never rises, not in the current elements) SHALL be left out, and one line SHALL say how many were left out.
 6. Geostationary satellites SHALL follow M4.
 7. Elements older than the stale limit (`ElementAge`) SHALL be flagged in one line naming up to three satellites and a count of any more.
-8. WHEN the chosen list, the range or the minimum elevation changes THEN the old results SHALL not be shown for the new settings; the list SHALL be cleared until Calculate pass is pressed, as for one satellite.
+8. The range and minimum elevation pickers SHALL behave in the merged list as they do for one satellite today: a new minimum re-filters a ranged list and recalculates Next pass only; a new range keeps the list until Calculate pass. WHEN the chosen list changes THEN the old merged results SHALL be cleared until Calculate pass is pressed. One satellite mode SHALL keep its 2.4.0 behaviour.
 9. A new calculation SHALL show its list from the top (pass-card layout Requirement 3.2).
 
 ## Requirement 3: Working a pass from the merged list
@@ -79,7 +79,7 @@ The 15 November draft had answers to some of these; they were given before Choos
 
 1. The saved results (`passes.json`) SHALL be able to hold passes of several satellites, each with its catalogue number and name, and SHALL record whether they are a merged list.
 2. A file written by 2.4.0 or earlier (schema 1, one satellite) SHALL still load.
-3. Restored results SHALL be shown in the mode they were calculated in, with finished passes left out, as today.
+3. WHEN the mode is changed THEN the results on screen SHALL be cleared and the saved results deleted, so saved results always belong to the remembered mode. Restored results SHALL have finished passes left out, as today.
 4. A damaged or unknown file SHALL be ignored, as today.
 
 ## Requirement 5: Widget (M5)
