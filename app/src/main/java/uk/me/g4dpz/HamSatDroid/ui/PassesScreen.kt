@@ -384,8 +384,9 @@ private fun PassesPane(
         // A finished calculation shows its list from the top, also for the same satellite or when the old and new
         // lists share keys (Requirement 3.2): the list state would otherwise keep the old scroll position. A counter
         // is watched, not the calculating flag, so a calculation too quick for the screen to see is not missed; its
-        // value when the screen is composed (a list restored at start-up, or coming back from a pass) does not count.
-        val calculationsSeen = rememberSaveable { mutableIntStateOf(state.calculationsDone) }
+        // value when the screen is composed (a list restored at start-up, coming back from a pass, or after Android
+        // recreated the app, when the counter starts again from 0) does not count, so `remember`, not saved.
+        val calculationsSeen = remember { mutableIntStateOf(state.calculationsDone) }
         LaunchedEffect(state.calculationsDone) {
             if (state.calculationsDone != calculationsSeen.intValue) {
                 calculationsSeen.intValue = state.calculationsDone
