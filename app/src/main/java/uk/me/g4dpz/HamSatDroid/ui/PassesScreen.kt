@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -361,7 +362,7 @@ private fun PassesPane(
         // Kept as State<Long> rather than read here, so only each card's countdown pill recomposes every second.
         val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
-                val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
+        val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
         // Only the passes that reach the minimum elevation, plus the selected one, and none that has finished: a pass
         // that ends while the list is open goes from it (checked each tick; the list redraws only when it changes).
         // Nothing is removed from the state.
@@ -375,10 +376,37 @@ private fun PassesPane(
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
         val density = LocalDensity.current
         // Measured afresh when the pane is resized (rotation, a fold, split screen)
-        var controlsHeightDp by remember(maxWidth, maxHeight) { mutableFloatStateOf(0f) }
+        // Saved across navigation, so coming back from a pass opens in the right arrangement at once, not pinned for a
+        // frame (which would move the restored scroll position)
+        var controlsHeightDp by rememberSaveable(maxWidth.value, maxHeight.value) { mutableFloatStateOf(0f) }
         // One list state for both arrangements, so switching between them keeps the scroll position
         val listState = rememberLazyListState()
+        // A finished calculation shows its list from the top, also for the same satellite or when the old and new
+        // lists share keys (Requirement 3.2): the list state would otherwise keep the old scroll position. A counter
+        // is watched, not the calculating flag, so a calculation too quick for the screen to see is not missed; its
+        // value when the screen is composed (a list restored at start-up, coming back from a pass, or after Android
+        // recreated the app, when the counter starts again from 0) does not count, so `remember`, not saved.
+        val calculationsSeen = remember { mutableIntStateOf(state.calculationsDone) }
+        LaunchedEffect(state.calculationsDone) {
+            if (state.calculationsDone != calculationsSeen.intValue) {
+                calculationsSeen.intValue = state.calculationsDone
+                listState.scrollToItem(0)
+            }
+        }
         val scrollWholePane = PassesPaneLayout.scrollWholePane(maxHeight.value, controlsHeightDp) || choice.showPrompt
+        // Switching from pinned controls to one scrolling list puts the controls in as its first item, and the list
+        // state keeps the item that was at the top in place, so a list that was at its top would open with the
+        // controls scrolled off. Then it goes to the very top instead; a list the user had scrolled keeps its place.
+        // Only a real switch counts, not the first composition.
+        var wasWholePane by remember { mutableStateOf(scrollWholePane) }
+        LaunchedEffect(scrollWholePane) {
+            if (scrollWholePane && !wasWholePane &&
+                listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset == 0
+            ) {
+                listState.scrollToItem(0)
+            }
+            wasWholePane = scrollWholePane
+        }
         val controls: @Composable () -> Unit = {
             Box(Modifier.onSizeChanged { controlsHeightDp = with(density) { it.height.toDp().value } }) {
                 PassesControls(

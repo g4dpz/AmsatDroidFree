@@ -181,6 +181,7 @@ class AppViewModelTest {
 
         val s = vm.state.value
         assertFalse(s.calculating)
+        assertEquals("one finished calculation is counted", 1, s.calculationsDone)
         assertTrue("expected several passes, got ${s.passes.size}", s.passes.size >= 3)
         assertEquals(s.passes.sortedBy { it.start }, s.passes)
         assertTrue(s.passes.all { it.catnum == 7530 && it.satName == "AO-07" })
