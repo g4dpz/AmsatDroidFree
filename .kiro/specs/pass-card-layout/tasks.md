@@ -16,7 +16,7 @@ The trial branch `try/pass-card` has a first version of tasks 1.1, 1.2 and 2.1 (
     - _Requirements: 3.1_
   - [ ] 2.2 Scroll to the top when a calculation finishes
     - _Requirements: 3.2_
-  - [ ] 2.3 The tick read inside the cards, once a second only while a card is orange or green
+  - [ ] 2.3 The tick read inside the cards, once a second while the screen is shown, redrawing only the pills, the card colours and the list when a card goes
     - _Requirements: 2.4, 4.2_
 - [ ] 2.4 Colouring by `PassTiming` on the passes list, All satellites and the Contact planner (David, `feat/pass-card-colours`)
     - _Requirements: 2, P9_
