@@ -10,7 +10,7 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 
 ## Decisions made (David)
 
-- P1. **Three card states** (24 Nov 2026, "grey card, information only, assume that the card goes orange, 5 minutes before AOS"; green from Peter's card):
+- P1. *(Replaced by P9.)* **Three card states** (24 Nov 2026, "grey card, information only, assume that the card goes orange, 5 minutes before AOS"; green from Peter's card):
   - **Grey**, information only, while AOS is more than 5 minutes away;
   - **Orange**, from 5 minutes before AOS until AOS, with an orange pill counting down to AOS;
   - **Green**, from AOS to LOS, with a green "Passing" pill.
@@ -21,16 +21,22 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 - P5. **No alert button** on the card (22 Nov 2026): alerts stay on long-press, with the bell shown on a card that has one.
 - P6. **No element-age badge** on the card (22 Nov 2026); the existing stale-elements warning above the list stays. Peter's 24 November card shows the element age, so this is reopened as O5.
 - P7. **Try it first** (24 Nov 2026, "lets start with those and see what it looks / feels like"): a trial build on the phone, then this spec is settled.
+- P9. **David's colouring adopted** (2 Dec 2026, branch `feat/pass-card-colours`, commit ea5ae98, "yes adopt the colouring"). It replaces P1 and settles O1, O2, O3 and O6:
+  - **Green**, "LOS in 12:34", while the satellite is up (AOS to LOS): the pill counts down to LOS (O1);
+  - **Orange**, "AOS in 3:17", from the alert lead time in Settings before AOS (5, 10, 15 or 30 minutes) until AOS, so the card agrees with the alert (O2, O3);
+  - **Grey** before that, with an "AOS in" countdown pill too;
+  - **Grey**, "Ended", after LOS (O6).
+  The same colours and pills are used on the All satellites screen and in the Contact planner (each contact window; a satellite usable now shows "Always up"), not only on the passes list.
 - P8. **Default font size only.** Large font sizes are not supported (David, 20 Nov 2026), so layouts are checked at the default font size.
 
 ## Open points (to judge with the trial)
 
-- O1. The green pill says "Passing" (Peter's card) rather than counting down to LOS (the 22 November decision). In the same decision: whether the orange pill shows the bare countdown ("3:17") or names its target ("AOS 3:17"); a screen reader always hears "AOS in 3:17".
-- O2. The orange window is a fixed 5 minutes, not the alert lead time from Settings (5, 10, 15 or 30 minutes). With a 15-minute alert, the notification comes 10 minutes before the card turns orange.
-- O3. Every pass within 5 minutes of AOS turns orange. With one satellite shown, that is at most one card at a time; the merged list of several satellites could have more.
+- O1. *(Settled by P9: countdown to LOS.)* The green pill says "Passing" (Peter's card) rather than counting down to LOS (the 22 November decision). In the same decision: whether the orange pill shows the bare countdown ("3:17") or names its target ("AOS 3:17"); a screen reader always hears "AOS in 3:17".
+- O2. *(Settled by P9: the alert lead time.)* The orange window is a fixed 5 minutes, not the alert lead time from Settings (5, 10, 15 or 30 minutes). With a 15-minute alert, the notification comes 10 minutes before the card turns orange.
+- O3. *(Settled by P9.)* Every pass within 5 minutes of AOS turns orange. With one satellite shown, that is at most one card at a time; the merged list of several satellites could have more.
 - O4. The duration keeps one decimal ("19.8 min"), as today; Peter's card shows whole minutes ("42 min").
 - O5. Element age on the card, as on Peter's 24 November card, or not (P6).
-- O6. A pass that is already over (seen when a saved list is shown again hours later) is grey like a pass to come. Alternatives: a dimmed card, a "Finished" pill, or leaving finished passes out.
+- O6. *(Settled by P9: an "Ended" pill.)* A pass that is already over (seen when a saved list is shown again hours later) is grey like a pass to come. Alternatives: a dimmed card, a "Finished" pill, or leaving finished passes out.
 - O7. The day heading scrolls away with the list, so after a few scrolls the cards show times but no day. Alternative: a heading that stays at the top until the next day's heading pushes it off.
 - O8. The cards keep their labels ("Duration: 19.8 min", "AOS azimuth: 200°"). Alternative: a shorter form without labels, such as "19.8 min · 25.0°".
 
@@ -47,13 +53,14 @@ An older draft on branch `spec/pass-card-layout` (9 November 2026) predates thes
 
 **User story:** As an operator, I want to see straight away which pass is about to start and which is overhead.
 
-1. A card SHALL be grey, with no pill, while its AOS is more than 5 minutes away, and after its LOS (unless O6 decides otherwise).
-2. From 5 minutes before AOS until AOS it SHALL be orange, with a pill counting down to AOS ("3:17", in minutes and seconds; hours too if ever needed).
-3. From AOS until LOS it SHALL be green, with a pill reading "Passing".
+1. A card SHALL be grey while its AOS is further away than the alert lead time in Settings, with a pill counting down to AOS ("AOS in 1:04:05"); and grey after its LOS, with a pill reading "Ended".
+2. From the alert lead time before AOS until AOS it SHALL be orange, with a pill counting down to AOS ("AOS in 3:17").
+3. From AOS until LOS it SHALL be green, with a pill counting down to LOS ("LOS in 12:34").
 4. The states SHALL change on their own, without recalculating, while the list is on screen. The countdown SHALL tick once a second while a card in the list is orange or green; otherwise the list SHALL be redrawn only when the next card is due to change state.
 5. In red night mode the cards SHALL use shades of red only. The orange and green states SHALL differ in more than colour: the orange pill is an outline and the green pill is filled, and the green card is brighter than the others. The pill's words carry the state.
 6. Text on cards and pills SHALL have a contrast of at least 4.5:1 against its background in the light and dark themes. In red night it SHALL be at least 3:1, because a red-only palette cannot reach more than 5.25:1 even against black.
-7. A screen reader SHALL read the pill as words ("AOS in 3:17", "Passing").
+7. A screen reader SHALL read the pill as words ("AOS in 3:17", "LOS in 12:34", "Ended").
+8. The All satellites screen and the Contact planner's contact windows SHALL use the same states, colours and pills; a satellite the planner lists as usable now SHALL show an "Always up" pill.
 
 ## Requirement 3: Day headings and selection
 

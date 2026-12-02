@@ -29,9 +29,19 @@ A first version of all of this is in the trial branch `try/pass-card`, built and
 - **List:** `PassesPane` adds a heading item from `DisplayFormats.dayHeading` (`FormatStyle.FULL`) before each day, keyed `day-<catnum>-<date>`. The trial found that a key without the satellite let a new list keep its scroll on a shared day heading, hiding the new day's first passes. That key does not cover a new calculation for the same satellite, so the list also scrolls to the top whenever a calculation finishes (not in the trial; Requirement 3.2).
 - **Tick (not in the trial):** the time is read inside each card, not at the top of `PassesPane`, so the pickers and the list heading are not redrawn every second (Requirement 4.2). The tick is once a second while any card is orange or green; otherwise it waits until the next state change from the pill-text function (Requirement 2.4). `rememberTicker` still stops it in the background. The trial ticks once a second at the top of the pane.
 
+## As built (David, `feat/pass-card-colours`, 2 Dec 2026)
+
+David's own implementation is the one adopted (P9); where it differs from the notes above, it wins.
+
+- `domain/PassTiming.kt`: `PassTiming { VISIBLE, SOON, LATER, ENDED }` and `PassTiming.at(start, end, now, leadMinutes)`, with `countdownTarget` (LOS while visible, AOS before, none after). Tested in `PassTimingTest`. It takes the place of `PassCardState`.
+- `ui/PassCardColors.kt`: the colour sets for light, dark and red night; `NightPaletteTest` checks the red night ones.
+- `ui/components/PassStatusPill.kt`: `PassCountdownPill` ("AOS in", "LOS in", "Ended") and `AlwaysUpPill`; `passCardColorsFor` and `passCardBorder` for the card.
+- Used in `PassesScreen.kt`, `OverviewScreen.kt` (All satellites) and `ContactPlannerScreen.kt` (contact windows and usable-now cards). The string `overview_aos_ago` is replaced by `pass_ended`.
+- Still to check against Requirement 2.6 (contrast) and the review points above (tick scope, scroll reset, day headings).
+
 ## What does not change
 
-`PassSummary.lines()` and the sky screen's pass information, alerts, the widget, the overview's cards, `PassStore`.
+`PassSummary.lines()` and the sky screen's pass information, alerts, the widget, `PassStore`.
 
 ## Risks
 

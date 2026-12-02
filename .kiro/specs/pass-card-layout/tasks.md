@@ -18,8 +18,10 @@ The trial branch `try/pass-card` has a first version of tasks 1.1, 1.2 and 2.1 (
     - _Requirements: 3.2_
   - [ ] 2.3 The tick read inside the cards, once a second only while a card is orange or green
     - _Requirements: 2.4, 4.2_
+- [ ] 2.4 Colouring by `PassTiming` on the passes list, All satellites and the Contact planner (David, `feat/pass-card-colours`)
+    - _Requirements: 2, P9_
 - [ ] 3. Judge and settle
-  - [ ] 3.1 David tries the trial on the Galaxy A6 and the tablet, including a real pass (orange then green); answers O1 to O8; this spec is updated
+  - [ ] 3.1 David tries the trial on the Galaxy A6 and the tablet, including a real pass (orange then green); answers O4, O5, O7 and O8 (O1, O2, O3 and O6 are settled by P9); this spec is updated
   - [ ] 3.2 Tasks 1 and 2 made on a branch from master, starting from the trial's code, with the clean-up listed in the design; reviewed and merged
 - [ ] 4. Quality and release
   - [ ] 4.1 Layouts on the A6 and the tablet, portrait and landscape, light, dark and red night; TalkBack reads the pill
