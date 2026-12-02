@@ -31,7 +31,7 @@ const val COUNTDOWN_TICK_MILLIS = 1_000L
  * recomposes every second:
  * - Visible: green pill with `LOS in …`
  * - Soon (within [leadMinutes]): orange pill with `AOS in …`
- * - Later (beyond [leadMinutes]): neutral pill with `AOS in …`
+  * - Later (beyond [leadMinutes]): no pill; the grey card is information only
  * - Ended: neutral pill with `Ended`
  */
 @Composable
@@ -44,7 +44,9 @@ fun PassCountdownPill(
     modifier: Modifier = Modifier,
 ) {
     val now = Instant.ofEpochMilli(tickerState.value)
-    val timing = PassTiming.at(start, end, now, leadMinutes)
+        val timing = PassTiming.at(start, end, now, leadMinutes)
+    if (!timing.hasPill) return
+
     val style = colors.forTiming(timing)
         val target = PassTiming.countdownTarget(start, end, timing)
     val label = when {

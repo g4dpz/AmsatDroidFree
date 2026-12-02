@@ -47,4 +47,12 @@ class PassTimingTest {
         assertEquals(PassTiming.ENDED, PassTiming.at(start, end, end.plusSeconds(60), leadMinutes = 5))
         assertNull(PassTiming.countdownTarget(start, end, PassTiming.ENDED))
     }
+
+    @Test
+    fun `only a pass further ahead than the alert lead time has no pill`() {
+        assertEquals(false, PassTiming.LATER.hasPill)
+        assertEquals(true, PassTiming.SOON.hasPill)
+        assertEquals(true, PassTiming.VISIBLE.hasPill)
+        assertEquals(true, PassTiming.ENDED.hasPill)
+    }
 }

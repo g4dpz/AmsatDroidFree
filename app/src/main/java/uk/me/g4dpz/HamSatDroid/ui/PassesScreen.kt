@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -581,12 +582,13 @@ private fun PassCard(
         border = passCardBorder(style, selected, MaterialTheme.colorScheme.primary),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
+                        // A grey card further ahead than the alert lead time has no pill; the row then holds only the bell, if any
+            if (timing.hasPill || hasAlert) Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
+                if (timing.hasPill) PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors) else Spacer(Modifier)
                 if (hasAlert) {
                     Icon(
                         Icons.Filled.Notifications,

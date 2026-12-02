@@ -7,14 +7,17 @@ import java.time.Instant
  * Where a pass or mutual contact window sits relative to the current time and the user's alert lead time:
  * - [VISIBLE]: the satellite is above the horizon right now (`start <= now < end`) — green, counting down to LOS.
  * - [SOON]: starting within the alert lead time (`0 < start - now <= leadMinutes`) — orange, counting down to AOS.
- * - [LATER]: starting further ahead than the alert lead time (`start - now > leadMinutes`) — neutral, counting down to AOS.
+  * - [LATER]: starting further ahead than the alert lead time (`start - now > leadMinutes`) — neutral, with no pill.
  * - [ENDED]: already finished (`now >= end`) — neutral, labelled Ended.
  */
 enum class PassTiming {
     VISIBLE,
     SOON,
     LATER,
-    ENDED;
+        ENDED;
+
+    /** Whether a card in this state shows a pill: every state but [LATER], which is information only (David, 2 Dec 2026). */
+    val hasPill: Boolean get() = this != LATER
 
     companion object {
         fun at(start: Instant, end: Instant, now: Instant, leadMinutes: Int): PassTiming {
