@@ -14,7 +14,7 @@ The trial branch `try/pass-card` has a first version of tasks 1.1, 1.2 and 2.1 (
 - [ ] 2. The list
   - [ ] 2.1 `PassDays.group` with unit tests; day headings in `PassesPane`, keyed by satellite and day (tried, inline)
     - _Requirements: 3.1_
-  - [ ] 2.2 Scroll to the top when a calculation finishes
+  - [x] 2.2 Scroll to the top when a calculation finishes
     - _Requirements: 3.2_
   - [ ] 2.3 The tick read inside the cards, once a second while the screen is shown, redrawing only the pills, the card colours and the list when a card goes
     - _Requirements: 2.4, 4.2_
