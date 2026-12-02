@@ -85,8 +85,12 @@ fun OverviewScreen(
     val formats = rememberDisplayFormats()
     val passColors = passCardColors()
         // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
-    val upcoming by remember(state.results, state.minElevation) {
-        derivedStateOf { OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value)) }
+    // A pass in progress already shown under Up now is not listed again below it
+    val upNowShown = upNow.filter { it.catnum in state.results }.map { it.catnum }.toSet()
+    val upcoming by remember(state.results, state.minElevation, upNowShown) {
+        derivedStateOf {
+            OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value), upNowShown)
+        }
     }
 
     Scaffold(
