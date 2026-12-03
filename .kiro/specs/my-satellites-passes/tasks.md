@@ -1,6 +1,6 @@
 # Implementation Plan: Passes for all my satellites
 
-No task starts before David has answered M1 to M7 and this spec is updated. Run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` after each task, and `:app:assembleRelease` before release (R8 is on). One PR per task group; merge on green CI, Copilot's review dealt with, and David's "merge N".
+M1 to M7 were settled on 3 December 2026. Run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` after each task, and `:app:assembleRelease` before release (R8 is on). One PR per task group; merge on green CI, Copilot's review dealt with, and David's "merge N".
 
 - [ ] 1. Calculation
   - [ ] 1.1 `MergedPassCalculator` (parallel, timed range clipped to `start < windowEnd` matching `OverviewCalculator`, merged by AOS, Next pass only per M2, minimum elevation, left-out count excluding `NoPassReaches`, stale list), with tests against `PassCalculator` (same window cutoff)

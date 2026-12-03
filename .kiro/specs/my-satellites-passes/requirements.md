@@ -29,18 +29,13 @@ This spec replaces the draft on branch `spec/multi-satellite-passes` (15 Novembe
 - D3. **The list is the chosen list.** The merged list uses the satellites chosen in Choose satellites; there is no second list and no second editor.
 - D4. **On the device, no new network use or permission.** Passes are calculated with the existing prediction code; the privacy policy needs no change.
 - D5. **Default font size only.** Large font sizes are not supported (David, 20 Nov 2026), so layouts are checked at the default size.
-
-## Open points (David to decide)
-
-The 15 November draft had answers to some of these; they were given before Choose satellites changed the design, so each is asked again.
-
-- M1. **How to switch.** The 15 November answer was a two-choice control above the Satellite picker, "One satellite" / "My satellites", remembered. *(Recommended: two-choice segmented control above the picker.)* Alternatives: an entry at the top of the Satellite picker ("All my satellites"), or the merged list only on its own screen from the menu.
-- M2. **Next pass only.** The 15 November answer was the next pass of each satellite. *(Recommended: next pass of each satellite.)* Alternative: only the single next pass across the whole list.
-- M3. **The satellite name on the card.** Where it goes (for example before the times, "RS-44 · 22:04 to 22:24") and whether it is also shown in One satellite mode. *(Recommended: card header in My satellites mode only, keeping One satellite mode unchanged.)*
-- M4. **Geostationary satellites** (QO-100) that are up. The 15 November answer was a short "Always up" section above the passes, as on All satellites. *(Recommended: Always up section above the passes, tappable to open Sky view / Aim / Doppler.)* Alternative: leave them out of the merged list.
-- M5. **Widget.** The 15 November answer was the earliest next pass across the list, as a last optional task. *(Recommended: earliest upcoming pass across the chosen list, optional last task.)* Alternative: the widget stays on the selected satellite.
-- M6. **What a tap does.** A tap opens that pass in the sky view (and Aim, map, Doppler) for its satellite. Should it also make that satellite the selected one in the Satellite picker, so switching back to One satellite shows it? *(Recommended: no — keep the One satellite picker on whatever the operator last picked there.)*
-- M7. **All satellites overview.** With the merged list built, the passes screen and All satellites show much the same thing. Keep both as they are, or change the overview's role? *(Recommended: keep both — Overview is a live auto-updating radar with current Az/El, whereas Passes is a planner with custom start times, Next pass only, saved lists, and two-pane/dashboard charts.)*
+- M1. **How to switch** *(settled, 3 Dec 2026)*: A two-choice segmented control above the Satellite picker, "One satellite" / "My satellites", remembered across restarts.
+- M2. **Next pass only** *(settled, 3 Dec 2026)*: The next pass of each chosen satellite (each using `nextPassReaching` when a minimum elevation is set).
+- M3. **The satellite name on the card** *(settled, 3 Dec 2026)*: Shown in the card header in My satellites mode only; One satellite mode stays unchanged.
+- M4. **Geostationary satellites** *(settled, 3 Dec 2026)*: Stationary satellites that are above the horizon appear in a short "Always up" section above the passes, tappable to open Sky view / Aim / Map / Doppler.
+- M5. **Widget** *(settled, 3 Dec 2026)*: With My satellites chosen, the widget shows the earliest upcoming pass across the chosen satellites (falling back to an Always up stationary satellite if none have passes), refreshing when the chosen list or mode changes.
+- M6. **What a tap does** *(settled, 3 Dec 2026)*: A tap opens that pass (or Always up satellite) in the sky view, Aim, map and Doppler without changing `selectedCatnum`, so switching back to One satellite returns to the satellite previously picked there.
+- M7. **All satellites overview** *(settled, 3 Dec 2026)*: Keep both screens as they are — Overview is a live auto-updating radar with current Az/El, whereas Passes is a planner with custom start times, Next pass only, saved lists, and two-pane/dashboard charts.
 
 ## Requirement 1: Choosing the merged list
 

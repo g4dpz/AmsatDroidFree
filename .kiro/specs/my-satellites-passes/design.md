@@ -1,6 +1,6 @@
 # Design: Passes for all my satellites
 
-To be settled once David has answered M1 to M7; what follows assumes the 15 November answers where an open point is not yet decided, and says so.
+M1 to M7 were settled on 3 December 2026 (see Requirements).
 
 ## Where things are today
 
