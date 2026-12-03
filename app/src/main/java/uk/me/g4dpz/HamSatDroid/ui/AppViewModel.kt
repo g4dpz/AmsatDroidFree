@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import uk.me.g4dpz.HamSatDroid.data.DownloadOutcome
 import uk.me.g4dpz.HamSatDroid.data.KepsRepository
@@ -209,6 +210,11 @@ class AppViewModel(
     /** Sets the time to start looking from, or null to start from "now". */
     fun setStartTime(start: Instant?) {
         _state.update { it.copy(startTime = start) }
+        // In My satellites mode the old-elements warning is measured from the start time, so it follows a new one
+        if (_state.value.mode == PassesMode.MINE) {
+            val stale = mergedStaleNow()
+            _state.update { it.copy(staleSatellites = stale) }
+        }
     }
 
     fun selectPass(id: String?) {
@@ -416,33 +422,29 @@ class AppViewModel(
                 ensureActive()
                 synchronized(resultLock) {
                     if (generation != calcGeneration) return@launch
-                    // The selection as it is now, not when the calculation began. keepSelected (a pass from All satellites,
-                    // or the one selected when the minimum changed) is added to the list if missing, but only while it is
-                    // still the selection. A card tapped meanwhile, or a pass selected before a fresh Calculate, is kept
-                    // only if the new list has it: never added, so a new range or Next pass only is not widened by it.
-                    val latest = _state.value
+                    // The selection as it is at the moment of publishing (worked out inside the atomic update, so a tap
+                    // that lands meanwhile is not overwritten). keepSelected (a pass from All satellites, or the one
+                    // selected when the minimum changed) is added to the list if missing, but only while it is still the
+                    // selection. A card tapped meanwhile, or a pass selected before a fresh Calculate, is kept only if
+                    // the new list has it: never added, so a new range or Next pass only is not widened by it.
                     val calculated = merged.passes.map { it.summary }
-                    val latestPass = latest.selectedPass
-                    val keepAlwaysUp = latest.selectedAlwaysUpCatnum
-                    val movedOn = keepAlwaysUp != null || (latestPass != null && latestPass.id != keepSelected?.id)
-                    val (summaries, selected) = if (!movedOn) {
-                        withPass(calculated, keepSelected)
-                    } else {
-                        calculated to latestPass?.let { p -> sameIn(calculated, p)?.id }
-                    }
-                    // Saved from the list as shown, so a pass added by withPass (one opened from All satellites outside the
-                    // range) is restored too
-                    val raws = merged.passes.associate { it.summary.id to it.raw }
-                    rawPasses = summaries.map { StoredPass(it.catnum, it.satName, raws[it.id] ?: it.toSatPassTime()) }
                     val header = when {
-                        summaries.isNotEmpty() || merged.alwaysUp.isNotEmpty() ->
+                        calculated.isNotEmpty() || keepSelected != null || merged.alwaysUp.isNotEmpty() ->
                             PassHeader.MergedPredictions
                         hours == 0 && minElevation > 0 && merged.anyBelowMinimum ->
                             PassHeader.MergedNoPassReaches(minElevation, NO_PASS_SEARCH_HOURS)
                         else -> PassHeader.MergedNoPasses(if (hours > 0) hours else NO_PASS_SEARCH_HOURS)
                     }
-                    _state.update {
-                        it.copy(
+                    val published = _state.updateAndGet { cur ->
+                        val latestPass = cur.selectedPass
+                        val keepAlwaysUp = cur.selectedAlwaysUpCatnum
+                        val movedOn = keepAlwaysUp != null || (latestPass != null && latestPass.id != keepSelected?.id)
+                        val (summaries, selected) = if (!movedOn) {
+                            withPass(calculated, keepSelected)
+                        } else {
+                            calculated to latestPass?.let { p -> sameIn(calculated, p)?.id }
+                        }
+                        cur.copy(
                             passes = summaries,
                             alwaysUp = merged.alwaysUp,
                             leftOutCount = merged.leftOutCount,
@@ -453,6 +455,10 @@ class AppViewModel(
                             header = header,
                         )
                     }
+                    // Saved from the list as published, so a pass added by withPass (one opened from All satellites
+                    // outside the range) is restored too
+                    val raws = merged.passes.associate { it.summary.id to it.raw }
+                    rawPasses = published.passes.map { StoredPass(it.catnum, it.satName, raws[it.id] ?: it.toSatPassTime()) }
                     saveMergedPasses(hours)
                 }
             } finally {

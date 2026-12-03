@@ -1043,4 +1043,16 @@ class AppViewModelTest {
         assertEquals("one pass per satellite", s.passes.map { it.catnum }.distinct().size, s.passes.size)
         assertNull(s.selectedPassId)
     }
+
+    @Test
+    fun theStaleWarningFollowsANewStartTimeInMergedMode() {
+        settings.mySatellites.value = setOf(7530)
+        val vm = viewModel() // the bundled elements are fresh at `now`
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertTrue(vm.state.value.staleSatellites.isEmpty())
+        vm.setStartTime(Instant.ofEpochMilli(now + 40L * 86_400_000L)) // forty days on
+        assertEquals(listOf("AO-07"), vm.state.value.staleSatellites)
+        vm.setStartTime(null)
+        assertTrue(vm.state.value.staleSatellites.isEmpty())
+    }
 }
