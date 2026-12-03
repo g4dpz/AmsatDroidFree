@@ -37,7 +37,7 @@ Precise location is not needed. Android's approximate location is good to about 
 ## Requirement 3: Text, policy and Play Console
 
 1. Help (wiki), the setup guide text and Settings SHALL describe one approximate location button (L1), and no longer mention GPS.
-2. The privacy policy (wiki) SHALL say the app can use approximate location, once, when the button is pressed, and never precise location.
+2. The privacy policy (wiki) SHALL say that, when the button is pressed, the app asks the device for its approximate location, once, and never asks for precise location. A home location the user types (or one saved by an earlier version) is used as entered, however precise.
 3. The Play data safety answers SHALL list approximate location only, with the same purpose (app functionality, not shared, not collected off the device).
 4. `docs/play-store-upload.md` SHALL list the permissions as they are after this change.
 5. The privacy policy and data safety changes SHALL be published before the build reaches a Play track.
