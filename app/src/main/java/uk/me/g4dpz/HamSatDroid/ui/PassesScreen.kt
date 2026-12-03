@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +91,7 @@ import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
 import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.domain.PassesMode
+import uk.me.g4dpz.HamSatDroid.domain.SatelliteMotion
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
 import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.ChooseSatellitesBanner
@@ -379,20 +381,13 @@ private fun PassesPane(
         val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
         val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
-        // Only the passes that have not finished yet; checked each tick, redrawing only when a pass leaves.
-        val activePasses by remember(state.passes) {
-            derivedStateOf {
-                val now = Instant.ofEpochMilli(tickerState.value)
-                state.passes.filter { !it.isOver(now) }
-            }
-        }
-        // Only the active passes that reach the minimum elevation, plus the selected one; nothing is removed from state.
-        val visible = remember(activePasses, minElevation, state.selectedPassId) {
-            PassFilter.visible(activePasses, minElevation, state.selectedPassId)
-        }
+        val shown = rememberShownPasses(state.passes, minElevation, state.selectedPassId, tickerState)
+        val activePasses = shown.active
+        val visible = shown.visible
         // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
         val density = LocalDensity.current
+        val calculatingNow by rememberUpdatedState(state.calculating)
         // Measured afresh when the pane is resized (rotation, a fold, split screen)
         // Saved across navigation, so coming back from a pass opens in the right arrangement at once, not pinned for a
         // frame (which would move the restored scroll position)
@@ -427,7 +422,9 @@ private fun PassesPane(
             wasWholePane = scrollWholePane
         }
         val controls: @Composable () -> Unit = {
-            Box(Modifier.onSizeChanged { controlsHeightDp = with(density) { it.height.toDp().value } }) {
+            // Not measured while calculating: the progress bar and its "n of m" line come and go with a calculation, and
+            // must not switch the pane between pinned controls and one scrolling list under the user's finger
+            Box(Modifier.onSizeChanged { if (!calculatingNow) controlsHeightDp = with(density) { it.height.toDp().value } }) {
                 PassesControls(
                     viewModel, state, formats, stackPickers, minElevation, onChangeStartTime, locationSet, onOpenSetup, onOpenSky, choice,
                 )
@@ -444,7 +441,11 @@ private fun PassesPane(
                     )
                 }
                 items(state.alwaysUp, key = { "always-up-${it.catnum}" }) { sat ->
+                    // The reading is worked out again each minute, as the Overview's Up now rows are, so it is "now"
+                    val minute by remember { derivedStateOf { tickerState.value / 60_000L } }
+                    val live = remember(sat.catnum, minute) { viewModel.positionNow(sat.catnum) }
                     AlwaysUpCard(
+                        position = live ?: sat.position,
                         sat = sat,
                         formats = formats,
                         passColors = passColors,
@@ -734,6 +735,8 @@ private fun AlwaysUpCard(
     passColors: PassCardColors,
     selected: Boolean,
     onClick: () -> Unit,
+    /** Where it is now; the calculation's reading when not known. */
+    position: SatelliteMotion.FixedPosition = sat.position,
 ) {
     val style = passColors.visible
     Card(
@@ -756,8 +759,8 @@ private fun AlwaysUpCard(
                 Text(
                     stringResource(
                         R.string.overview_az_el,
-                        formats.integer(sat.position.azimuthDeg),
-                        formats.integer(sat.position.elevationDeg),
+                        formats.integer(position.azimuthDeg),
+                        formats.integer(position.elevationDeg),
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -920,4 +923,32 @@ fun AboutDialog(keps: KepsInfo?, formats: DisplayFormats, onDismiss: () -> Unit)
             }
         },
     )
+}
+
+/** The passes the list shows: [active] (not finished) and, of those, [visible] (reaching the minimum, or selected). */
+internal data class ShownPasses(val active: List<PassSummary>, val visible: List<PassSummary>)
+
+/**
+ * Works out [ShownPasses] for the passes list. A pass that finishes while the list is open leaves it: the clock is
+ * checked on each tick of [tickerState], and the result changes (and the list redraws) only when a pass leaves.
+ * Every input is a key, so a new calculation, a cleared list or a new minimum shows at once; a block that kept
+ * reading the first list it saw left the screen stale until it was rebuilt (fixed in 8900c20, guarded by
+ * `ShownPassesComposeTest`).
+ */
+@Composable
+internal fun rememberShownPasses(
+    passes: List<PassSummary>,
+    minElevation: Int,
+    selectedPassId: String?,
+    tickerState: State<Long>,
+): ShownPasses {
+    val active by remember(passes) {
+        derivedStateOf {
+            val now = Instant.ofEpochMilli(tickerState.value)
+            passes.filter { !it.isOver(now) }
+        }
+    }
+    return remember(active, minElevation, selectedPassId) {
+        ShownPasses(active, PassFilter.visible(active, minElevation, selectedPassId))
+    }
 }

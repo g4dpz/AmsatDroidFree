@@ -109,7 +109,8 @@ fun PassHeader.text(formats: DisplayFormats): String = when (this) {
     PassHeader.InvalidLocation -> stringResource(R.string.header_invalid_location)
     PassHeader.LocationNotSet -> stringResource(R.string.header_location_not_set)
     is PassHeader.Restored -> stringResource(R.string.header_restored, satName, formats.dateTime(computedAt))
-    is PassHeader.MergedPredictions -> ""
+    // Never shown (see PassHeader.MergedPredictions); kept so the `when` stays exhaustive
+    PassHeader.MergedPredictions -> ""
     is PassHeader.MergedNoPasses -> pluralStringResource(R.plurals.header_merged_no_passes, searchedHours, searchedHours)
     is PassHeader.MergedNoPassReaches -> pluralStringResource(
         R.plurals.header_merged_no_pass_reaches, searchedHours, minElevationDeg, searchedHours,

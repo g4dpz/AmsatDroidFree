@@ -200,7 +200,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
                 declination = declination,
                 target = reading?.azEl,
                 pass = pass,
-                satelliteName = pass?.satName ?: state.selectedSatellite?.name,
+                satelliteName = state.activeSatelliteName,
                 formats = formats,
                 compassAvailable = compassProvider.isAvailable,
             )

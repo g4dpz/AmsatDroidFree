@@ -42,6 +42,7 @@ import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
 import uk.me.g4dpz.HamSatDroid.domain.PassesMode
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
+import uk.me.g4dpz.HamSatDroid.domain.SatelliteMotion
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteOrder
 import uk.me.g4dpz.HamSatDroid.utils.IaruLocator
 import uk.me.g4dpz.satellite.GroundStationPosition
@@ -382,6 +383,8 @@ class AppViewModel(
         calcJob?.cancel()
         val generation = ++calcGeneration
         val total = selection.tles.size
+        // An Always up card has no pass to carry through like keepSelected; keep it selected if it is still up
+        val keepAlwaysUp = _state.value.selectedAlwaysUpCatnum
         _state.update { it.copy(calculating = true, calcDone = 0, calcTotal = total) }
         calcJob = viewModelScope.launch(workDispatcher) {
             try {
@@ -403,12 +406,14 @@ class AppViewModel(
                 )
                 ensureActive()
                 if (generation != calcGeneration) return@launch
-                val locator = IaruLocator(lat, lon).toMaidenhead()
-                rawPasses = merged.passes.map { StoredPass(it.summary.catnum, it.summary.satName, it.raw) }
                 val (summaries, selected) = withPass(merged.passes.map { it.summary }, keepSelected)
+                // Saved from the list as shown, so a pass added by withPass (one opened from All satellites outside the
+                // range) is restored too
+                val raws = merged.passes.associate { it.summary.id to it.raw }
+                rawPasses = summaries.map { StoredPass(it.catnum, it.satName, raws[it.id] ?: it.toSatPassTime()) }
                 val header = when {
                     summaries.isNotEmpty() || merged.alwaysUp.isNotEmpty() ->
-                        PassHeader.MergedPredictions(lat, lon, locator, hours, start)
+                        PassHeader.MergedPredictions
                     hours == 0 && minElevation > 0 && merged.anyBelowMinimum ->
                         PassHeader.MergedNoPassReaches(minElevation, NO_PASS_SEARCH_HOURS)
                     else -> PassHeader.MergedNoPasses(if (hours > 0) hours else NO_PASS_SEARCH_HOURS)
@@ -420,7 +425,8 @@ class AppViewModel(
                         leftOutCount = merged.leftOutCount,
                         staleSatellites = merged.staleSatellites,
                         selectedPassId = selected,
-                        selectedAlwaysUpCatnum = null,
+                        selectedAlwaysUpCatnum = keepAlwaysUp
+                            ?.takeIf { c -> selected == null && merged.alwaysUp.any { up -> up.catnum == c } },
                         header = header,
                     )
                 }
@@ -440,18 +446,28 @@ class AppViewModel(
         }
     }
 
+    /**
+     * The chosen satellites whose elements are older than the stale limit, measured from the start time (or now), as a
+     * merged calculation reports them; shown in My satellites mode before a calculation and after a restore too.
+     */
+    private fun mergedStaleNow(): List<String> {
+        val reference = _state.value.startTime?.toEpochMilli() ?: clock()
+        return MergedPassCalculator.staleNames(SatelliteChoice.forSearch(_tles.value, settings.mySatellites.value).tles, reference)
+    }
+
     private fun cancelAndClearResults(newMode: PassesMode? = null) {
         calcJob?.cancel()
         ++calcGeneration
         rawPasses = emptyList()
         passStore.clear()
+        val stale = if ((newMode ?: _state.value.mode) == PassesMode.MINE) mergedStaleNow() else emptyList()
         _state.update {
             it.copy(
                 mode = newMode ?: it.mode,
                 passes = emptyList(),
                 alwaysUp = emptyList(),
                 leftOutCount = 0,
-                staleSatellites = emptyList(),
+                staleSatellites = stale,
                 selectedPassId = null,
                 selectedAlwaysUpCatnum = null,
                 header = null,
@@ -497,7 +513,6 @@ class AppViewModel(
                     satName = tle.name,
                     computedAtMillis = clock(),
                     hoursAhead = _state.value.hoursAhead,
-                    passes = rawPasses.map { it.pass },
                     mode = PassesMode.ONE,
                     entries = rawPasses,
                 )
@@ -604,10 +619,12 @@ class AppViewModel(
                     }
                     rawPasses = toCome
                     val hasAnything = toCome.isNotEmpty() || restoredAlwaysUp.isNotEmpty()
+                    val stale = if (currentMode == PassesMode.MINE) mergedStaleNow() else emptyList()
                     _state.update {
                         it.copy(
                             passes = toCome.map { e -> PassSummary.from(e.pass, e.catnum, e.satName) },
                             alwaysUp = restoredAlwaysUp,
+                            staleSatellites = stale,
                             header = when {
                                 !hasAnything -> null
                                 currentMode == PassesMode.MINE -> PassHeader.RestoredMerged(Instant.ofEpochMilli(stored.computedAtMillis))
@@ -650,8 +667,10 @@ class AppViewModel(
             .map { SatelliteItem(it.catnum, it.name, ElementAge.epochMillis(it)) }
             .sortedWith(SatelliteOrder.byName { it.name })
         val selected = items.firstOrNull { it.catnum == preferred }?.catnum ?: items.firstOrNull()?.catnum
+        val stale = if (_state.value.mode == PassesMode.MINE) mergedStaleNow() else _state.value.staleSatellites
         _state.update {
             it.copy(
+                staleSatellites = stale,
                 loading = false,
                 satellites = items,
                 selectedCatnum = selected,
@@ -675,6 +694,21 @@ class AppViewModel(
      * A new ground station at the home location, or null if the location in settings is not valid. Each caller gets
      * its own instance because the prediction code writes into it.
      */
+    /**
+     * Where the stationary satellite [catnum] sits now from the home location, for the Always up cards, which would
+     * otherwise keep the reading from the time of the calculation. Null when it or the location is not available.
+     */
+    fun positionNow(catnum: Int, atMillis: Long = clock()): SatelliteMotion.FixedPosition? {
+        val tle = tleFor(catnum) ?: return null
+        val lat = LocationText.toDegrees(settings.homeLat.value) ?: return null
+        val lon = LocationText.toDegrees(settings.homeLon.value) ?: return null
+        return try {
+            SatelliteMotion.fixedPosition(tle, lat, lon, java.util.Date(atMillis))
+        } catch (e: RuntimeException) {
+            null
+        }
+    }
+
     fun newGroundStation(): GroundStationPosition? {
         val lat = LocationText.toDegrees(settings.homeLat.value) ?: return null
         val lon = LocationText.toDegrees(settings.homeLon.value) ?: return null

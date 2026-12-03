@@ -154,4 +154,18 @@ class PassStoreTest {
         assertEquals(7530, loaded.entries[0].catnum)
         assertEquals("AO-07", loaded.entries[0].satName)
     }
+
+    @Test
+    fun aSchema2FileWithADamagedEntryIsIgnoredWhole() {
+        val s = store()
+        val good = StoredPasses.merged(
+            1L, 24,
+            listOf(StoredPass(7530, "AO-07", pass(1_800_000_100_000L)), StoredPass(27607, "SO-50", pass(1_800_000_900_000L))),
+        )
+        val root = org.json.JSONObject(s.encode(good))
+        root.getJSONArray("passes").getJSONObject(1).remove("satName") // the second entry loses its satellite name
+        // it used to be skipped, restoring a shorter list as if it were complete
+        assertNull(s.decode(root.toString()))
+        assertEquals(2, s.decode(s.encode(good))!!.entries.size)
+    }
 }

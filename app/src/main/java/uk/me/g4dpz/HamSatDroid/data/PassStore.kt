@@ -16,7 +16,10 @@ data class StoredPass(
     val pass: SatPassTime,
 )
 
-/** The last calculated pass list, kept so it can be shown again after the app restarts. */
+/**
+ * The last calculated pass list, kept so it can be shown again after the app restarts. The passes are held once, in
+ * [entries], each with its satellite; [passes] is derived from them, so the two cannot disagree.
+ */
 data class StoredPasses(
     val catnum: Int,
     val satName: String,
@@ -24,19 +27,23 @@ data class StoredPasses(
     val computedAtMillis: Long,
     /** How many hours ahead were asked for (0 means "next pass only"). */
     val hoursAhead: Int,
-    val passes: List<SatPassTime>,
     /** Whether the list belongs to One satellite mode or My satellites (merged) mode. */
-    val mode: PassesMode = PassesMode.ONE,
-    /** Per-pass satellite identity; defaults to the single top-level [catnum]/[satName] for ONE mode callers. */
-    val entries: List<StoredPass> = passes.map { StoredPass(catnum, satName, it) },
+    val mode: PassesMode,
+    /** Each pass with the satellite it belongs to. */
+    val entries: List<StoredPass>,
 ) {
+    /** A One satellite list: every pass belongs to [catnum]. */
+    constructor(catnum: Int, satName: String, computedAtMillis: Long, hoursAhead: Int, passes: List<SatPassTime>) :
+        this(catnum, satName, computedAtMillis, hoursAhead, PassesMode.ONE, passes.map { StoredPass(catnum, satName, it) })
+
+    val passes: List<SatPassTime> get() = entries.map { it.pass }
+
     companion object {
         fun merged(computedAtMillis: Long, hoursAhead: Int, entries: List<StoredPass>) = StoredPasses(
             catnum = 0,
             satName = "",
             computedAtMillis = computedAtMillis,
             hoursAhead = hoursAhead,
-            passes = entries.map { it.pass },
             mode = PassesMode.MINE,
             entries = entries,
         )
@@ -116,7 +123,6 @@ class PassStore(private val files: FileStore) {
             satName = satName,
             computedAtMillis = root.getLong("computedAtMillis"),
             hoursAhead = root.getInt("hoursAhead"),
-            passes = entries.map { it.pass },
             mode = PassesMode.ONE,
             entries = entries,
         )
@@ -129,18 +135,17 @@ class PassStore(private val files: FileStore) {
         val array = root.getJSONArray("passes")
         val entries = ArrayList<StoredPass>(array.length())
         for (i in 0 until array.length()) {
+            // A damaged entry makes the whole file unusable, as every other check here does: a shorter list shown
+            // as if complete would be worse than starting empty
             val obj = array.getJSONObject(i)
-            val pass = decodePass(obj) ?: continue
-            val entryCatnum = try { obj.getInt("catnum") } catch (_: JSONException) { continue }
-            val entrySatName = try { obj.getString("satName") } catch (_: JSONException) { continue }
-            entries.add(StoredPass(entryCatnum, entrySatName, pass))
+            val pass = decodePass(obj) ?: return null
+            entries.add(StoredPass(obj.getInt("catnum"), obj.getString("satName"), pass))
         }
         return StoredPasses(
             catnum = catnum,
             satName = satName,
             computedAtMillis = root.getLong("computedAtMillis"),
             hoursAhead = root.getInt("hoursAhead"),
-            passes = entries.map { it.pass },
             mode = mode,
             entries = entries,
         )

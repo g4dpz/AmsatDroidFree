@@ -132,4 +132,9 @@ dependencies {
     testImplementation("androidx.test:core:1.7.0")
     // WorkManager test initialiser: the application onCreate schedules work, so tests need an instance first.
     testImplementation("androidx.work:work-testing:2.12.0")
+    // Compose UI tests on the JVM (Robolectric): composables such as the passes list's derived state are tested without a
+    // device. ui-test-manifest supplies the empty activity the compose rule starts.
+    testImplementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

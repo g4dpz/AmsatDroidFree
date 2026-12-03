@@ -911,4 +911,64 @@ class AppViewModelTest {
         assertTrue(vm.state.value.passes.isEmpty())
         assertNull(vm.state.value.header)
     }
+
+    // ---- review fixes (3 Dec 2026) ----
+
+    /** AMSAT elements stored by the A6 on 3 Dec 2026 (96 satellites, including the geostationary QO-100). */
+    private val dec2026 = 1796306400000L // 2026-12-03T14:00:00Z
+    private fun viewModelOnDec2026Keps(at: Long = dec2026): AppViewModel {
+        settings.kepsSource.value = uk.me.g4dpz.HamSatDroid.data.KepsSource.AMATEUR_AMSAT
+        settings.autoKepsRefresh.value = false
+        val json = javaClass.classLoader!!.getResourceAsStream("keps_amateur_amsat_20261203.json")!!.bufferedReader().use { it.readText() }
+        files().writeTextAtomic(uk.me.g4dpz.HamSatDroid.data.KepsRepository.fileName(uk.me.g4dpz.HamSatDroid.data.KepsSource.AMATEUR_AMSAT), json)
+        return AppViewModel(keps { at }, passStore(), settings, PassCalculator(), { at }, dispatcher, ioDispatcher = dispatcher)
+    }
+
+    @Test
+    fun anAlwaysUpSelectionSurvivesARecalculation() {
+        settings.homeLat.value = "52.4375"
+        settings.homeLon.value = "-2.04167"
+        settings.mySatellites.value = setOf(43700, 25544) // QO-100 and the ISS
+        val vm = viewModelOnDec2026Keps()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(0)
+        vm.calculate()
+        assertTrue("QO-100 should be Always up", vm.state.value.alwaysUp.any { it.catnum == 43700 })
+        vm.selectAlwaysUp(43700)
+        // a new minimum recalculates Next pass only; the Always up card used to lose its selection
+        vm.setMinElevation(10)
+        assertEquals(43700, vm.state.value.selectedAlwaysUpCatnum)
+        assertEquals(43700, vm.state.value.activeCatnum)
+    }
+
+    @Test
+    fun theStaleWarningShowsInMergedModeBeforeACalculationAndAfterARestore() {
+        settings.mySatellites.value = setOf(7530)
+        // the bundled elements are from January 2010; forty days later they are stale
+        val later = now + 40L * 86_400_000L
+        val vm = AppViewModel(keps { later }, passStore(), settings, PassCalculator(), { later }, dispatcher, ioDispatcher = dispatcher)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertEquals("before a calculation", listOf("AO-07"), vm.state.value.staleSatellites)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        val restored = AppViewModel(keps { later }, passStore(), settings, PassCalculator(), { later }, dispatcher, ioDispatcher = dispatcher)
+        assertTrue(restored.state.value.header is PassHeader.RestoredMerged)
+        assertEquals("after a restore", listOf("AO-07"), restored.state.value.staleSatellites)
+    }
+
+    @Test
+    fun aPassFromAllSatellitesOutsideTheRangeIsSavedAndRestored() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(0) // next pass only: a later pass from the overview is not in the list
+        val passes = (PassCalculator().calculate(vm.tleFor(7530)!!, 51.5, -0.1, Date(now), 24) as CalcResult.Passes).passes
+        val later = uk.me.g4dpz.HamSatDroid.domain.PassSummary.from(passes.last(), 7530, "AO-07")
+        vm.showPass(later)
+        assertTrue(vm.state.value.passes.any { it.id == later.id })
+
+        val restored = viewModel()
+        assertTrue("the overview pass is restored", restored.state.value.passes.any { it.id == later.id })
+    }
 }
