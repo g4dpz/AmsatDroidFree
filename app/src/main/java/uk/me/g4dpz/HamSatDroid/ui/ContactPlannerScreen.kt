@@ -86,7 +86,7 @@ fun ContactPlannerScreen(
     val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
     val alertLeadMinutes by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
     val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
-        val passColors = passCardColors()
+    val passColors = passCardColors()
     val formats = rememberDisplayFormats()
     // A window that has finished goes from the list (checked each tick; the list redraws only when it changes)
     val windows by remember(state.windows) {

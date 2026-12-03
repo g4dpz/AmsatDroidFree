@@ -16,9 +16,9 @@ The trial branch `try/pass-card` has a first version of tasks 1.1, 1.2 and 2.1 (
     - _Requirements: 3.1_
   - [x] 2.2 Scroll to the top when a calculation finishes
     - _Requirements: 3.2_
-  - [ ] 2.3 The tick read inside the cards, once a second while the screen is shown, redrawing only the pills, the card colours and the list when a card goes
+  - [x] 2.3 The tick read inside the cards, once a second while the screen is shown, redrawing only the pills, the card colours and the list when a card goes (#99)
     - _Requirements: 2.4, 4.2_
-- [ ] 2.4 Colouring by `PassTiming` on the passes list, All satellites and the Contact planner (David, `feat/pass-card-colours`)
+  - [x] 2.4 Colouring by `PassTiming` on the passes list, All satellites and the Contact planner (David, `feat/pass-card-colours`, #99)
     - _Requirements: 2, P9_
 - [ ] 3. Judge and settle
   - [ ] 3.1 David tries the trial on the Galaxy A6 and the tablet, including a real pass (orange then green); answers O4, O5, O7 and O8 (O1, O2, O3 and O6 are settled by P9); this spec is updated

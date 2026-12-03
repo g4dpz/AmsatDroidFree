@@ -55,9 +55,6 @@ import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Instant
 
-/** How often the countdowns on the screen are redrawn. */
-
-
 /**
  * Every satellite at once: those up now (with where to point) and the passes coming up in the next hours, sorted by
  * AOS. Rows appear as each satellite's calculation finishes. Tapping a row shows that pass in the sky view.
@@ -83,7 +80,7 @@ fun OverviewScreen(
     
     val formats = rememberDisplayFormats()
     val passColors = passCardColors()
-        // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
+    // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
     // A pass in progress already shown under Up now is not listed again below it
     val upNowShown = upNow.filter { it.catnum in state.results }.map { it.catnum }.toSet()
     val upcoming by remember(state.results, state.minElevation, upNowShown) {
@@ -260,7 +257,7 @@ private fun UpNowCard(
                 Icon(
                     Icons.Filled.Notifications,
                     contentDescription = stringResource(R.string.alert_bell),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = style.content,
                 )
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -271,7 +268,7 @@ private fun UpNowCard(
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                                if (pass != null) {
+                if (pass != null) {
                     PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
                 } else {
                     AlwaysUpPill(passColors)
@@ -312,7 +309,7 @@ private fun UpcomingCard(
                     Icon(
                         Icons.Filled.Notifications,
                         contentDescription = stringResource(R.string.alert_bell),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = style.content,
                     )
                 }
                 PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)

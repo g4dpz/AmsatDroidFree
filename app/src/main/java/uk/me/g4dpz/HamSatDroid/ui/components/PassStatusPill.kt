@@ -4,7 +4,6 @@ package uk.me.g4dpz.HamSatDroid.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,7 +18,6 @@ import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.domain.Countdown
 import uk.me.g4dpz.HamSatDroid.domain.PassTiming
 import uk.me.g4dpz.HamSatDroid.ui.PassCardColors
-
 import java.time.Duration
 import java.time.Instant
 
@@ -31,7 +29,7 @@ const val COUNTDOWN_TICK_MILLIS = 1_000L
  * recomposes every second:
  * - Visible: green pill with `LOS in …`
  * - Soon (within [leadMinutes]): orange pill with `AOS in …`
-  * - Later (beyond [leadMinutes]): no pill; the grey card is information only
+ * - Later (beyond [leadMinutes]): no pill; the grey card is information only
  * - Ended: neutral pill with `Ended`
  */
 @Composable
@@ -44,11 +42,11 @@ fun PassCountdownPill(
     modifier: Modifier = Modifier,
 ) {
     val now = Instant.ofEpochMilli(tickerState.value)
-        val timing = PassTiming.at(start, end, now, leadMinutes)
+    val timing = PassTiming.at(start, end, now, leadMinutes)
     if (!timing.hasPill) return
 
     val style = colors.forTiming(timing)
-        val target = PassTiming.countdownTarget(start, end, timing)
+    val target = PassTiming.countdownTarget(start, end, timing)
     val label = when {
         target == null -> stringResource(R.string.pass_ended)
         timing == PassTiming.VISIBLE -> stringResource(R.string.overview_los_in, Countdown.format(Duration.between(now, target)))
@@ -62,7 +60,7 @@ fun PassCountdownPill(
 fun AlwaysUpPill(colors: PassCardColors, modifier: Modifier = Modifier) {
     StatusPill(
         text = stringResource(R.string.overview_always_up),
-                containerColor = colors.visible.pillContainer,
+        containerColor = colors.visible.pillContainer,
         contentColor = colors.visible.pillContent,
         borderColor = colors.visible.pillBorder,
         modifier = modifier,
@@ -73,7 +71,7 @@ fun AlwaysUpPill(colors: PassCardColors, modifier: Modifier = Modifier) {
 private fun StatusPill(
     text: String,
     containerColor: Color,
-        contentColor: Color,
+    contentColor: Color,
     borderColor: Color?,
     modifier: Modifier = Modifier,
 ) {
