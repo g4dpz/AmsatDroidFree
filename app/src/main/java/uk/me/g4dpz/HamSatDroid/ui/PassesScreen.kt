@@ -44,6 +44,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -61,6 +64,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,18 +76,24 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
+import uk.me.g4dpz.HamSatDroid.domain.AlwaysUpSatellite
 import uk.me.g4dpz.HamSatDroid.domain.ElementAge
 import uk.me.g4dpz.HamSatDroid.domain.PassFilter
 import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
 import uk.me.g4dpz.HamSatDroid.domain.PassTiming
+import uk.me.g4dpz.HamSatDroid.domain.PassesMode
+import uk.me.g4dpz.HamSatDroid.domain.SatelliteMotion
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
+import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.ChooseSatellitesBanner
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.LocationNotSetBanner
@@ -203,7 +213,7 @@ fun HomeScreen(
                             if (layout != WindowLayout.DASHBOARD) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.menu_map_view)) },
-                                    enabled = state.selectedSatellite != null,
+                                    enabled = state.activeCatnum != null,
                                     onClick = { menuOpen = false; onOpenMap() },
                                 )
                             }
@@ -249,12 +259,17 @@ fun HomeScreen(
             viewModel.selectPass(pass.id)
             if (layout == WindowLayout.SINGLE_PANE) onOpenPass()
         }
+        val onAlwaysUpClick: (AlwaysUpSatellite) -> Unit = { sat ->
+            viewModel.selectAlwaysUp(sat.catnum)
+            if (layout == WindowLayout.SINGLE_PANE) onOpenPass()
+        }
         val onPassLongClick: (PassSummary) -> Unit = { pass -> alerts.toggle(pass) }
         val paneModifier = Modifier.padding(horizontal = 16.dp)
         when (layout) {
             WindowLayout.SINGLE_PANE -> PassesPane(
                 viewModel, state, formats, alerts, highlightSelection = false,
-                onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onPassLongClick = onPassLongClick,
+                onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onAlwaysUpClick = onAlwaysUpClick,
+                onPassLongClick = onPassLongClick,
                 locationSet = locationSet, onOpenSetup = onOpenSetup, choice = choice,
                 // The sky view of the satellite itself, for one with no pass to tap (a geostationary satellite).
                 onOpenSky = onOpenPass,
@@ -263,8 +278,9 @@ fun HomeScreen(
             WindowLayout.TWO_PANE -> Row(Modifier.fillMaxSize().padding(padding)) {
                 PassesPane(
                     viewModel, state, formats, alerts, highlightSelection = true,
-                    onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onPassLongClick = onPassLongClick,
-                locationSet = locationSet, onOpenSetup = onOpenSetup, choice = choice,
+                    onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onAlwaysUpClick = onAlwaysUpClick,
+                    onPassLongClick = onPassLongClick,
+                    locationSet = locationSet, onOpenSetup = onOpenSetup, choice = choice,
                     modifier = Modifier.weight(0.4f).fillMaxHeight().then(paneModifier),
                 )
                 VerticalDivider()
@@ -276,8 +292,9 @@ fun HomeScreen(
             WindowLayout.DASHBOARD -> Row(Modifier.fillMaxSize().padding(padding)) {
                 PassesPane(
                     viewModel, state, formats, alerts, highlightSelection = true,
-                    onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onPassLongClick = onPassLongClick,
-                locationSet = locationSet, onOpenSetup = onOpenSetup, choice = choice,
+                    onChangeStartTime = { showStartPicker = true }, onPassClick = onPassClick, onAlwaysUpClick = onAlwaysUpClick,
+                    onPassLongClick = onPassLongClick,
+                    locationSet = locationSet, onOpenSetup = onOpenSetup, choice = choice,
                     modifier = Modifier.weight(0.3f).fillMaxHeight().then(paneModifier),
                 )
                 VerticalDivider()
@@ -347,6 +364,7 @@ private fun PassesPane(
     highlightSelection: Boolean,
     onChangeStartTime: () -> Unit,
     onPassClick: (PassSummary) -> Unit,
+    onAlwaysUpClick: (AlwaysUpSatellite) -> Unit,
     onPassLongClick: (PassSummary) -> Unit,
     locationSet: Boolean,
     onOpenSetup: () -> Unit,
@@ -363,20 +381,13 @@ private fun PassesPane(
         val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
         val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
-        // Only the passes that have not finished yet; checked each tick, redrawing only when a pass leaves.
-        val activePasses by remember(state.passes) {
-            derivedStateOf {
-                val now = Instant.ofEpochMilli(tickerState.value)
-                state.passes.filter { !it.isOver(now) }
-            }
-        }
-        // Only the active passes that reach the minimum elevation, plus the selected one; nothing is removed from state.
-        val visible = remember(activePasses, minElevation, state.selectedPassId) {
-            PassFilter.visible(activePasses, minElevation, state.selectedPassId)
-        }
+        val shown = rememberShownPasses(state.passes, minElevation, state.selectedPassId, tickerState)
+        val activePasses = shown.active
+        val visible = shown.visible
         // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
         val density = LocalDensity.current
+        val calculatingNow by rememberUpdatedState(state.calculating)
         // Measured afresh when the pane is resized (rotation, a fold, split screen)
         // Saved across navigation, so coming back from a pass opens in the right arrangement at once, not pinned for a
         // frame (which would move the restored scroll position)
@@ -395,7 +406,8 @@ private fun PassesPane(
                 listState.scrollToItem(0)
             }
         }
-        val scrollWholePane = PassesPaneLayout.scrollWholePane(maxHeight.value, controlsHeightDp) || choice.showPrompt
+        val scrollWholePane = PassesPaneLayout.scrollWholePane(maxHeight.value, controlsHeightDp) ||
+            (state.mode == PassesMode.ONE && choice.showPrompt)
         // Switching from pinned controls to one scrolling list puts the controls in as its first item, and the list
         // state keeps the item that was at the top in place, so a list that was at its top would open with the
         // controls scrolled off. Then it goes to the very top instead; a list the user had scrolled keeps its place.
@@ -410,14 +422,40 @@ private fun PassesPane(
             wasWholePane = scrollWholePane
         }
         val controls: @Composable () -> Unit = {
-            Box(Modifier.onSizeChanged { controlsHeightDp = with(density) { it.height.toDp().value } }) {
+            // Not measured while calculating: the progress bar and its "n of m" line come and go with a calculation, and
+            // must not switch the pane between pinned controls and one scrolling list under the user's finger
+            Box(Modifier.onSizeChanged { if (!calculatingNow) controlsHeightDp = with(density) { it.height.toDp().value } }) {
                 PassesControls(
                     viewModel, state, formats, stackPickers, minElevation, onChangeStartTime, locationSet, onOpenSetup, onOpenSky, choice,
                 )
             }
         }
         val passes: LazyListScope.() -> Unit = {
-            if ((state.hoursAhead > 0 || state.header is PassHeader.Restored) && minElevation > 0 && activePasses.isNotEmpty() &&
+            if (state.mode == PassesMode.MINE && state.alwaysUp.isNotEmpty()) {
+                item(key = "always-up-title") {
+                    Text(
+                        stringResource(R.string.passes_always_up_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                items(state.alwaysUp, key = { "always-up-${it.catnum}" }) { sat ->
+                    // The reading is worked out again each minute, as the Overview's Up now rows are, so it is "now"
+                    val minute by remember { derivedStateOf { tickerState.value / 60_000L } }
+                    val live = remember(sat.catnum, minute) { viewModel.positionNow(sat.catnum) }
+                    AlwaysUpCard(
+                        position = live ?: sat.position,
+                        sat = sat,
+                        formats = formats,
+                        passColors = passColors,
+                        selected = highlightSelection && state.selectedAlwaysUpCatnum == sat.catnum,
+                        onClick = { onAlwaysUpClick(sat) },
+                    )
+                }
+            }
+            if ((state.hoursAhead > 0 || state.header is PassHeader.Restored || state.header is PassHeader.RestoredMerged) &&
+                minElevation > 0 && activePasses.isNotEmpty() &&
                 activePasses.none { it.maxElevationDeg >= minElevation }
             ) {
                 item(key = "none-reach-minimum") {
@@ -434,10 +472,11 @@ private fun PassesPane(
                     tickerState = tickerState,
                     passColors = passColors,
                     selected = highlightSelection && pass.id == state.selectedPassId,
-                    belowMinimum = minElevation.takeIf { PassFilter.isBelowMinimum(pass, it) },
                     hasAlert = alerts.hasAlert(pass),
                     onClick = { onPassClick(pass) },
                     onLongClick = { onPassLongClick(pass) },
+                    satName = pass.satName.takeIf { state.mode == PassesMode.MINE },
+                    belowMinimum = minElevation.takeIf { PassFilter.isBelowMinimum(pass, it) },
                 )
             }
         }
@@ -460,7 +499,8 @@ private fun PassesPane(
     }
 }
 
-/** The part of the passes pane above the list: pickers, start time, Calculate, the stale warning and the heading. */
+/** The part of the passes pane above the list: mode switch, pickers, start time, Calculate, warnings and the heading. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PassesControls(
     viewModel: AppViewModel,
@@ -474,9 +514,35 @@ private fun PassesControls(
     onOpenSky: (() -> Unit)?,
     choice: SatelliteChoiceUi,
 ) {
+    val chosenInElements = remember(state.satellites, choice.chosen) {
+        state.satellites.filter { it.catnum in choice.chosen }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Until a home location is set nothing can be calculated; say so at the top, with the way to fix it.
         if (!locationSet) LocationNotSetBanner(onSetUp = onOpenSetup)
+        // Mode switch (M1): One satellite (default, 2.4.0 behaviour) or My satellites (merged list). In a narrow pane
+        // (the tablet's two-pane list, about 220 dp) the tick and the label did not fit and "My satellites" was cut
+        // off, so there the tick is left out and a label may wrap onto a second line.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < PassesPaneLayout.NARROW_MODE_SWITCH_BELOW_DP.dp
+            val label: @Composable (Int) -> Unit = { res ->
+                Text(stringResource(res), textAlign = TextAlign.Center, maxLines = if (narrow) 2 else 1)
+            }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = state.mode == PassesMode.ONE,
+                    onClick = { viewModel.setPassesMode(PassesMode.ONE) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = { if (!narrow) SegmentedButtonDefaults.Icon(state.mode == PassesMode.ONE) },
+                ) { label(R.string.passes_mode_one) }
+                SegmentedButton(
+                    selected = state.mode == PassesMode.MINE,
+                    onClick = { viewModel.setPassesMode(PassesMode.MINE) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = { if (!narrow) SegmentedButtonDefaults.Icon(state.mode == PassesMode.MINE) },
+                ) { label(R.string.passes_mode_mine) }
+            }
+        }
         val rangeLabels = stringArrayResource(R.array.Times)
         val satellitePicker: @Composable (Modifier) -> Unit = { pickerModifier ->
             DropdownField(
@@ -512,19 +578,49 @@ private fun PassesControls(
                 modifier = pickerModifier,
             )
         }
-        if (stackPickers) {
-            satellitePicker(Modifier.fillMaxWidth())
-            rangePicker(Modifier.fillMaxWidth())
-            minElevationPicker(Modifier.fillMaxWidth())
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                satellitePicker(Modifier.weight(1f))
-                rangePicker(Modifier.weight(1f))
-                minElevationPicker(Modifier.weight(1f))
+        if (state.mode == PassesMode.MINE) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = when {
+                        choice.chosen.isEmpty() -> stringResource(R.string.scope_none_chosen)
+                        chosenInElements.isEmpty() -> stringResource(R.string.scope_none_present)
+                        chosenInElements.size <= 3 -> chosenInElements.joinToString(", ") { it.name }
+                        else -> stringResource(
+                            R.string.passes_chosen_and_more,
+                            chosenInElements.take(3).joinToString(", ") { it.name },
+                            chosenInElements.size - 3,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = choice.onChoose) {
+                    Text(stringResource(if (chosenInElements.isEmpty()) R.string.settings_choose_satellites else R.string.scope_change))
+                }
             }
+            if (stackPickers) {
+                rangePicker(Modifier.fillMaxWidth())
+                minElevationPicker(Modifier.fillMaxWidth())
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    rangePicker(Modifier.weight(1f))
+                    minElevationPicker(Modifier.weight(1f))
+                }
+            }
+        } else {
+            if (stackPickers) {
+                satellitePicker(Modifier.fillMaxWidth())
+                rangePicker(Modifier.fillMaxWidth())
+                minElevationPicker(Modifier.fillMaxWidth())
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    satellitePicker(Modifier.weight(1f))
+                    rangePicker(Modifier.weight(1f))
+                    minElevationPicker(Modifier.weight(1f))
+                }
+            }
+            if (choice.showPrompt) ChooseSatellitesBanner(onChoose = choice.onChoose, onNotNow = choice.onNotNow)
         }
-
-        if (choice.showPrompt) ChooseSatellitesBanner(onChoose = choice.onChoose, onNotNow = choice.onNotNow)
         // The start time gets a line of its own and the buttons sit below it. In one row the buttons took the width
         // they needed and squeezed the text into a narrow column (one or two characters a line on a phone with a
         // larger font). The buttons wrap onto a further line when even they do not fit side by side.
@@ -544,32 +640,64 @@ private fun PassesControls(
             }
         }
 
+        val canCalculate = if (state.mode == PassesMode.MINE) chosenInElements.isNotEmpty() else state.selectedCatnum != null
         FlowRow(
             itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = viewModel::calculate, enabled = state.selectedCatnum != null && !state.calculating) {
+            Button(onClick = viewModel::calculate, enabled = canCalculate && !state.calculating) {
                 Text(stringResource(R.string.passes_calculate))
             }
             // Where the sky view opens from a pass card, a satellite with no passes (a geostationary one such as QO-100)
-            // would have no way in; this opens the sky view of the selected satellite itself.
-            if (onOpenSky != null) {
+            // would have no way in; this opens the sky view of the selected satellite itself (ONE mode only; in MINE
+            // mode stationary satellites have Always up cards).
+            if (onOpenSky != null && state.mode == PassesMode.ONE) {
                 OutlinedButton(onClick = onOpenSky, enabled = state.selectedCatnum != null) {
                     Text(stringResource(R.string.passes_sky_view))
                 }
             }
-            if (state.calculating) CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+            if (state.calculating && state.calcTotal == 0) CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+        }
+        if (state.calculating && state.calcTotal > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(
+                    progress = { state.calcDone.toFloat() / state.calcTotal },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    pluralStringResource(R.plurals.overview_progress, state.calcTotal, state.calcDone, state.calcTotal),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
 
         // Old elements give wrong predictions; measured from the prediction start, which may be in the future
-        state.selectedSatellite?.let { sat ->
-            val reference = state.startTime?.toEpochMilli() ?: System.currentTimeMillis()
-            ElementAge.staleDays(sat.epochMillis, reference)?.let { days ->
+        if (state.mode == PassesMode.ONE) {
+            state.selectedSatellite?.let { sat ->
+                val reference = state.startTime?.toEpochMilli() ?: System.currentTimeMillis()
+                ElementAge.staleDays(sat.epochMillis, reference)?.let { days ->
+                    Text(
+                        pluralStringResource(R.plurals.passes_elements_stale, days, sat.name, days),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        } else {
+            if (state.staleSatellites.isNotEmpty()) {
+                val names = state.staleSatellites.take(3).joinToString(", ")
+                val staleText = if (state.staleSatellites.size <= 3) {
+                    stringResource(R.string.passes_merged_stale, names)
+                } else {
+                    stringResource(R.string.passes_merged_stale_and_more, names, state.staleSatellites.size - 3)
+                }
+                Text(staleText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            if (state.leftOutCount > 0) {
                 Text(
-                    pluralStringResource(R.plurals.passes_elements_stale, days, sat.name, days),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    pluralStringResource(R.plurals.passes_merged_left_out, state.leftOutCount, state.leftOutCount),
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -578,17 +706,66 @@ private fun PassesControls(
             state.loading -> Text(stringResource(R.string.passes_loading))
             state.header != null -> {
                 // A fresh calculation needs no paragraph: the satellite, the range and the start time are in the controls
-                if (state.header !is PassHeader.Predictions) {
+                if (state.header !is PassHeader.Predictions && state.header !is PassHeader.MergedPredictions) {
                     Text(state.header.text(formats), style = MaterialTheme.typography.bodyMedium)
                 }
-                if (minElevation > 0 && (state.header is PassHeader.Predictions || state.header is PassHeader.Restored)) {
+                if (minElevation > 0 && (
+                        state.header is PassHeader.Predictions || state.header is PassHeader.MergedPredictions ||
+                            state.header is PassHeader.Restored || state.header is PassHeader.RestoredMerged
+                        )
+                ) {
                     Text(
                         stringResource(R.string.passes_min_elevation_filter, minElevation),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
-            else -> Text(stringResource(R.string.passes_none_yet), style = MaterialTheme.typography.bodyMedium)
+            state.mode == PassesMode.MINE && chosenInElements.isNotEmpty() ->
+                Text(stringResource(R.string.passes_none_yet_mine), style = MaterialTheme.typography.bodyMedium)
+            state.mode == PassesMode.ONE ->
+                Text(stringResource(R.string.passes_none_yet), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun AlwaysUpCard(
+    sat: AlwaysUpSatellite,
+    formats: DisplayFormats,
+    passColors: PassCardColors,
+    selected: Boolean,
+    onClick: () -> Unit,
+    /** Where it is now; the calculation's reading when not known. */
+    position: SatelliteMotion.FixedPosition = sat.position,
+) {
+    val style = passColors.visible
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = passCardColorsFor(style),
+        border = passCardBorder(style, selected, MaterialTheme.colorScheme.primary),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                sat.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(
+                        R.string.overview_az_el,
+                        formats.integer(position.azimuthDeg),
+                        formats.integer(position.elevationDeg),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                AlwaysUpPill(passColors)
+            }
         }
     }
 }
@@ -605,6 +782,8 @@ private fun PassCard(
     hasAlert: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    /** Satellite name shown in the card header in [PassesMode.MINE]; null in [PassesMode.ONE] (M3). */
+    satName: String? = null,
     /** The minimum elevation this pass is below, when it is listed only because it is selected; else null. */
     belowMinimum: Int? = null,
 ) {
@@ -619,13 +798,24 @@ private fun PassCard(
         border = passCardBorder(style, selected, MaterialTheme.colorScheme.primary),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // A grey card further ahead than the alert lead time has no pill; the row then holds only the bell, if any
-            if (timing.hasPill || hasAlert) Row(
+            // In ONE mode a grey card further ahead than the alert lead time has no pill (only the bell, if any).
+            // In MINE mode the header row always shows the satellite name on the left, with pill and bell on the right.
+            if (satName != null || timing.hasPill || hasAlert) Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (timing.hasPill) PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors) else Spacer(Modifier)
+                if (satName != null) {
+                    Text(
+                        satName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (timing.hasPill) PassCountdownPill(pass.start, pass.end, leadMinutes, tickerState, passColors)
+                else if (satName == null) Spacer(Modifier.weight(1f))
+                if (satName == null && timing.hasPill && hasAlert) Spacer(Modifier.weight(1f))
                 if (hasAlert) {
                     Icon(
                         Icons.Filled.Notifications,
@@ -733,4 +923,32 @@ fun AboutDialog(keps: KepsInfo?, formats: DisplayFormats, onDismiss: () -> Unit)
             }
         },
     )
+}
+
+/** The passes the list shows: [active] (not finished) and, of those, [visible] (reaching the minimum, or selected). */
+internal data class ShownPasses(val active: List<PassSummary>, val visible: List<PassSummary>)
+
+/**
+ * Works out [ShownPasses] for the passes list. A pass that finishes while the list is open leaves it: the clock is
+ * checked on each tick of [tickerState], and the result changes (and the list redraws) only when a pass leaves.
+ * Every input is a key, so a new calculation, a cleared list or a new minimum shows at once; a block that kept
+ * reading the first list it saw left the screen stale until it was rebuilt (fixed in 8900c20, guarded by
+ * `ShownPassesComposeTest`).
+ */
+@Composable
+internal fun rememberShownPasses(
+    passes: List<PassSummary>,
+    minElevation: Int,
+    selectedPassId: String?,
+    tickerState: State<Long>,
+): ShownPasses {
+    val active by remember(passes) {
+        derivedStateOf {
+            val now = Instant.ofEpochMilli(tickerState.value)
+            passes.filter { !it.isOver(now) }
+        }
+    }
+    return remember(active, minElevation, selectedPassId) {
+        ShownPasses(active, PassFilter.visible(active, minElevation, selectedPassId))
+    }
 }

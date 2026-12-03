@@ -59,9 +59,10 @@ private data class MapReading(
 @Composable
 fun MapContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean, modifier: Modifier = Modifier) {
     val formats = rememberDisplayFormats()
-    val tle = remember(state.selectedCatnum, state.satellites) { state.selectedCatnum?.let(viewModel::tleFor) }
+    val activeCatnum = state.activeCatnum
+    val tle = remember(activeCatnum, state.satellites) { activeCatnum?.let(viewModel::tleFor) }
     val satellite = remember(tle) { tle?.let { SatelliteFactory.createSatellite(it) } }
-    val home = remember(state.selectedCatnum) { viewModel.newGroundStation() }
+    val home = remember(activeCatnum) { viewModel.newGroundStation() }
 
     val tick by rememberTicker(POSITION_REFRESH_MILLIS)
     val mapCentre by viewModel.mapCentreDeg.collectAsStateWithLifecycle()
@@ -84,6 +85,8 @@ fun MapContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
     val track by produceState<List<GeoPoint>?>(null, satellite, trackSlot) {
         val s = satellite
         val t = tle
+        // With no satellite (My satellites with nothing selected) the old satellite's track must not stay drawn
+        if (s == null || t == null) value = null
         if (s != null && t != null) {
             value = withContext(Dispatchers.Default) {
                 val station = viewModel.newGroundStation() ?: return@withContext null
@@ -136,7 +139,7 @@ fun MapScreen(viewModel: AppViewModel, keepScreenOn: Boolean, onBack: () -> Unit
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(state.selectedSatellite?.name ?: stringResource(R.string.nav_map)) },
+                title = { Text(state.activeSatelliteName ?: stringResource(R.string.nav_map)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))

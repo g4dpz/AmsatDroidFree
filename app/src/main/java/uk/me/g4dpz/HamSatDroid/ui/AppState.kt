@@ -3,8 +3,10 @@ package uk.me.g4dpz.HamSatDroid.ui
 
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
 import uk.me.g4dpz.HamSatDroid.data.KepsStatus
+import uk.me.g4dpz.HamSatDroid.domain.AlwaysUpSatellite
 import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
+import uk.me.g4dpz.HamSatDroid.domain.PassesMode
 import java.time.Instant
 
 /** A satellite in the selection list. */
@@ -31,21 +33,52 @@ data class AppUiState(
     val loading: Boolean = true,
     val satellites: List<SatelliteItem> = emptyList(),
     val selectedCatnum: Int? = null,
+    /** Whether the passes screen shows one picked satellite or all chosen satellites merged together. */
+    val mode: PassesMode = PassesMode.ONE,
     val keps: KepsInfo? = null,
     /** How far ahead to look for passes: 0 = next pass only, otherwise 6, 12 or 24 hours. */
     val hoursAhead: Int = 0,
     /** The start time chosen by the user, or null for "now". */
     val startTime: Instant? = null,
     val passes: List<PassSummary> = emptyList(),
+    /** Stationary satellites above the horizon in [PassesMode.MINE]. */
+    val alwaysUp: List<AlwaysUpSatellite> = emptyList(),
+    /** Chosen satellites left out of the last merged calculation (missing, bad elements, never rises). */
+    val leftOutCount: Int = 0,
+    /** Names of chosen satellites with stale elements in the last merged calculation. */
+    val staleSatellites: List<String> = emptyList(),
     val header: PassHeader? = null,
     val selectedPassId: String? = null,
+    /** Selected Always up satellite in [PassesMode.MINE], kept separate from [selectedCatnum] (M6). */
+    val selectedAlwaysUpCatnum: Int? = null,
     val calculating: Boolean = false,
+    /** Progress counters for multi-satellite calculation in [PassesMode.MINE] (0 when not applicable). */
+    val calcDone: Int = 0,
+    val calcTotal: Int = 0,
     /** Goes up by one each time a user calculation finishes (not a recalculation keeping a selected pass); the passes list scrolls to the top on it. */
     val calculationsDone: Int = 0,
     val downloadingKeps: Boolean = false,
 ) {
     val selectedSatellite: SatelliteItem? get() = satellites.firstOrNull { it.catnum == selectedCatnum }
     val selectedPass: PassSummary? get() = passes.firstOrNull { it.id == selectedPassId }
+
+    /**
+     * The single rule for which satellite the sky view, Aim, Doppler and map show:
+     * in [PassesMode.ONE] the selected pass's satellite or the picker's satellite;
+     * in [PassesMode.MINE] the tapped pass's or Always up satellite (never falling back to an unrelated ONE-mode pick).
+     */
+    val activeCatnum: Int? get() = when (mode) {
+        PassesMode.ONE -> selectedPass?.catnum ?: selectedCatnum
+        PassesMode.MINE -> selectedPass?.catnum ?: selectedAlwaysUpCatnum
+    }
+
+    /** Display name for [activeCatnum], for SkyScreen and MapScreen top bars. */
+    val activeSatelliteName: String? get() = when (mode) {
+        PassesMode.ONE -> selectedPass?.satName ?: selectedSatellite?.name
+        PassesMode.MINE -> selectedPass?.satName
+            ?: alwaysUp.firstOrNull { it.catnum == selectedAlwaysUpCatnum }?.name
+            ?: satellites.firstOrNull { it.catnum == selectedAlwaysUpCatnum }?.name
+    }
 }
 
 /** One-off things the UI should tell the user about (shown once, not kept in the state). */

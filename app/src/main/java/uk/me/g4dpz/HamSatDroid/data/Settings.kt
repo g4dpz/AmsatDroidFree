@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uk.me.g4dpz.HamSatDroid.aim.PointingAxis
 import uk.me.g4dpz.HamSatDroid.domain.CatnumList
+import uk.me.g4dpz.HamSatDroid.domain.PassesMode
 import uk.me.g4dpz.HamSatDroid.night.ThemeMode
 
 /** The few operations settings need from a key-value store, so they can be tested without Android. */
@@ -90,6 +91,11 @@ class SettingsRepository(private val store: KeyValueStore) {
     val autoKepsRefresh = Setting(store.getBoolean(AUTO_KEPS_REFRESH, true)) { store.putBoolean(AUTO_KEPS_REFRESH, it) }
 
     // ---- pass calculation ----
+    /** Whether the passes screen calculates for one satellite or all the user's chosen satellites together. */
+    val passesMode = Setting(enumOrDefault(store.getString(PASSES_MODE, PassesMode.ONE.name), PassesMode.ONE)) {
+        store.putString(PASSES_MODE, it.name)
+    }
+
     /** How far ahead to look for passes: 0 means "next pass only", otherwise 6, 12 or 24 hours. */
     val calcHoursAhead = Setting(store.getInt(CALC_HOURS_AHEAD, 0).takeIf { it in CALC_HOURS_CHOICES } ?: 0) {
         require(it in CALC_HOURS_CHOICES) { "Hours ahead must be one of $CALC_HOURS_CHOICES: $it" }
@@ -220,6 +226,7 @@ class SettingsRepository(private val store: KeyValueStore) {
         const val KEPS_SOURCE = "kepsSource"
         const val AUTO_KEPS_REFRESH = "autoKepsRefresh"
         const val SELECTED_CATNUM = "selectedCatnum"
+        const val PASSES_MODE = "passesMode"
         const val CALC_HOURS_AHEAD = "calcHoursAhead"
         const val ALERT_LEAD_MINUTES = "alertLeadMinutes"
         const val SPOKEN_ALERTS = "spokenAlerts"

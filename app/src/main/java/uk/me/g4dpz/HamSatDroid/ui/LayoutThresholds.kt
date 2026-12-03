@@ -89,6 +89,12 @@ object PassesPaneLayout {
      */
     const val MIN_LIST_HEIGHT_DP = 200f
 
+    /**
+     * Below this pane width, in dp, the One satellite / My satellites switch leaves out the tick and lets a label wrap.
+     * A phone's pane is about 330 dp and fits both with the tick; the tablet's two-pane list is about 220 dp and did not.
+     */
+    const val NARROW_MODE_SWITCH_BELOW_DP = 300f
+
     /** The gap, in dp, between pinned controls and the list below them; it is not room for the list. */
     const val PINNED_GAP_DP = 12f
 

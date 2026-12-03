@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import uk.me.g4dpz.HamSatDroid.domain.PassesMode
 import uk.me.g4dpz.satellite.GroundStationPosition
 import uk.me.g4dpz.satellite.PassPredictor
 import uk.me.g4dpz.satellite.SatPassTime
@@ -115,5 +116,56 @@ class PassStoreTest {
         val loaded = s.load()!!
         assertEquals("NEW", loaded.satName)
         assertEquals(1, loaded.passes.size)
+    }
+
+    @Test
+    fun mergedSchema2RoundTripKeepsPerPassSatelliteIdentity() {
+        val s = store()
+        val entries = listOf(
+            StoredPass(7530, "AO-07", pass(1_800_000_100_000L)),
+            StoredPass(25544, "ISS", pass(1_800_003_600_000L, null)),
+        )
+        s.save(StoredPasses.merged(1_800_000_000_000L, 12, entries))
+        val loaded = s.load()!!
+        assertEquals(PassesMode.MINE, loaded.mode)
+        assertEquals(12, loaded.hoursAhead)
+        assertEquals(2, loaded.entries.size)
+        assertEquals(7530, loaded.entries[0].catnum)
+        assertEquals("AO-07", loaded.entries[0].satName)
+        assertEquals(25544, loaded.entries[1].catnum)
+        assertEquals("ISS", loaded.entries[1].satName)
+        assertSame(entries[0].pass, loaded.entries[0].pass)
+        assertSame(entries[1].pass, loaded.entries[1].pass)
+    }
+
+    @Test
+    fun schema1FileStillLoadsAsOneSatelliteMode() {
+        val files = FileStore(File(tmp.root, "data"))
+        files.writeTextAtomic(
+            PassStore.FILE,
+            """{"schema":1,"catnum":7530,"satName":"AO-07","computedAtMillis":1234,"hoursAhead":6,"passes":[
+               {"start":1000,"end":2000,"tca":1500,"pole":"north","aos":45,"los":310,"maxEl":62.5}]}"""
+        )
+        val loaded = PassStore(files).load()!!
+        assertEquals(PassesMode.ONE, loaded.mode)
+        assertEquals(7530, loaded.catnum)
+        assertEquals("AO-07", loaded.satName)
+        assertEquals(1, loaded.entries.size)
+        assertEquals(7530, loaded.entries[0].catnum)
+        assertEquals("AO-07", loaded.entries[0].satName)
+    }
+
+    @Test
+    fun aSchema2FileWithADamagedEntryIsIgnoredWhole() {
+        val s = store()
+        val good = StoredPasses.merged(
+            1L, 24,
+            listOf(StoredPass(7530, "AO-07", pass(1_800_000_100_000L)), StoredPass(27607, "SO-50", pass(1_800_000_900_000L))),
+        )
+        val root = org.json.JSONObject(s.encode(good))
+        root.getJSONArray("passes").getJSONObject(1).remove("satName") // the second entry loses its satellite name
+        // it used to be skipped, restoring a shorter list as if it were complete
+        assertNull(s.decode(root.toString()))
+        assertEquals(2, s.decode(s.encode(good))!!.entries.size)
     }
 }

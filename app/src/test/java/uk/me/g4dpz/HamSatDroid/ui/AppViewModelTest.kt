@@ -805,4 +805,266 @@ class AppViewModelTest {
         vm.showPass(stranger)
         assertEquals(before, vm.state.value)
     }
+
+    // ---- My satellites (merged) mode ----
+
+    @Test
+    fun mergedModeCalculatesAllChosenSatellitesAndSavesSchema2() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+
+        val s = vm.state.value
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, s.mode)
+        assertTrue("expected passes from multiple satellites", s.passes.map { it.catnum }.toSet().size >= 2)
+        assertEquals(s.passes.sortedWith(compareBy<uk.me.g4dpz.HamSatDroid.domain.PassSummary> { it.start }.thenBy { it.satName }), s.passes)
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, passStore().load()!!.mode)
+    }
+
+    @Test
+    fun switchingModeClearsScreenAndDeletesSavedPasses() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setHoursAhead(12)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        assertNotNull(passStore().load())
+
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(vm.state.value.header)
+        assertNull(passStore().load())
+    }
+
+    @Test
+    fun changingChosenListClearsResultsInMineModeOnly() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setHoursAhead(12)
+
+        // ONE mode: editing chosen list leaves single-satellite results alone
+        vm.calculate()
+        val onePasses = vm.state.value.passes
+        assertTrue(onePasses.isNotEmpty())
+        settings.mySatellites.value = setOf(7530)
+        assertEquals(onePasses, vm.state.value.passes)
+        assertNotNull(passStore().load())
+
+        // MINE mode: editing chosen list clears screen and deletes saved file
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        settings.mySatellites.value = setOf(7530, 25509)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        settings.mySatellites.value = setOf(7530)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(passStore().load())
+    }
+
+    @Test
+    fun selectingPassInMineModeDoesNotChangeSelectedCatnum() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.selectSatellite(7530)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+
+        val otherPass = vm.state.value.passes.first { it.catnum == 25509 }
+        vm.selectPass(otherPass.id)
+        assertEquals(7530, vm.state.value.selectedCatnum)
+        assertEquals(25509, vm.state.value.activeCatnum)
+        assertEquals(otherPass.satName, vm.state.value.activeSatelliteName)
+    }
+
+    @Test
+    fun showPassInMineModeStaysInMineModeAndKeepsPassSelected() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        val calculated = (PassCalculator().calculate(
+            vm.tleFor(25509)!!, 51.5, -0.1, Date(now), 12,
+        ) as CalcResult.Passes).passes.first()
+        val fromOverview = uk.me.g4dpz.HamSatDroid.domain.PassSummary.from(calculated, 25509, "SO-33")
+        vm.showPass(fromOverview)
+
+        val s = vm.state.value
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, s.mode)
+        assertEquals(25509, s.activeCatnum)
+        assertNotNull(s.selectedPass)
+        assertTrue("merged list includes passes from chosen satellites", s.passes.map { it.catnum }.toSet().contains(7530))
+    }
+
+    @Test
+    fun restoreIgnoresSavedFileFromOtherMode() {
+        settings.passesMode.value = uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE
+        // Save a ONE-mode file while remembered mode is MINE
+        val old = (PassCalculator().calculate(
+            File("src/main/res/raw/nasabare.txt").inputStream().use { TLE.importSat(it) }.first { it.catnum == 7530 },
+            51.5, -0.1, Date(now), 12,
+        ) as CalcResult.Passes).passes
+        passStore().save(StoredPasses(7530, "AO-07", now - 60_000, 12, old))
+
+        val vm = viewModel()
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(vm.state.value.header)
+    }
+
+    // ---- review fixes (3 Dec 2026) ----
+
+    /** AMSAT elements stored by the A6 on 3 Dec 2026 (96 satellites, including the geostationary QO-100). */
+    private val dec2026 = 1796306400000L // 2026-12-03T14:00:00Z
+    private fun viewModelOnDec2026Keps(at: Long = dec2026): AppViewModel {
+        settings.kepsSource.value = uk.me.g4dpz.HamSatDroid.data.KepsSource.AMATEUR_AMSAT
+        settings.autoKepsRefresh.value = false
+        val json = javaClass.classLoader!!.getResourceAsStream("keps_amateur_amsat_20261203.json")!!.bufferedReader().use { it.readText() }
+        files().writeTextAtomic(uk.me.g4dpz.HamSatDroid.data.KepsRepository.fileName(uk.me.g4dpz.HamSatDroid.data.KepsSource.AMATEUR_AMSAT), json)
+        return AppViewModel(keps { at }, passStore(), settings, PassCalculator(), { at }, dispatcher, ioDispatcher = dispatcher)
+    }
+
+    @Test
+    fun anAlwaysUpSelectionSurvivesARecalculation() {
+        settings.homeLat.value = "52.4375"
+        settings.homeLon.value = "-2.04167"
+        settings.mySatellites.value = setOf(43700, 25544) // QO-100 and the ISS
+        val vm = viewModelOnDec2026Keps()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(0)
+        vm.calculate()
+        assertTrue("QO-100 should be Always up", vm.state.value.alwaysUp.any { it.catnum == 43700 })
+        vm.selectAlwaysUp(43700)
+        // a new minimum recalculates Next pass only; the Always up card used to lose its selection
+        vm.setMinElevation(10)
+        assertEquals(43700, vm.state.value.selectedAlwaysUpCatnum)
+        assertEquals(43700, vm.state.value.activeCatnum)
+    }
+
+    @Test
+    fun theStaleWarningShowsInMergedModeBeforeACalculationAndAfterARestore() {
+        settings.mySatellites.value = setOf(7530)
+        // the bundled elements are from January 2010; forty days later they are stale
+        val later = now + 40L * 86_400_000L
+        val vm = AppViewModel(keps { later }, passStore(), settings, PassCalculator(), { later }, dispatcher, ioDispatcher = dispatcher)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertEquals("before a calculation", listOf("AO-07"), vm.state.value.staleSatellites)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        val restored = AppViewModel(keps { later }, passStore(), settings, PassCalculator(), { later }, dispatcher, ioDispatcher = dispatcher)
+        assertTrue(restored.state.value.header is PassHeader.RestoredMerged)
+        assertEquals("after a restore", listOf("AO-07"), restored.state.value.staleSatellites)
+    }
+
+    @Test
+    fun aPassFromAllSatellitesOutsideTheRangeIsSavedAndRestored() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(0) // next pass only: a later pass from the overview is not in the list
+        val passes = (PassCalculator().calculate(vm.tleFor(7530)!!, 51.5, -0.1, Date(now), 24) as CalcResult.Passes).passes
+        val later = uk.me.g4dpz.HamSatDroid.domain.PassSummary.from(passes.last(), 7530, "AO-07")
+        vm.showPass(later)
+        assertTrue(vm.state.value.passes.any { it.id == later.id })
+
+        val restored = viewModel()
+        assertTrue("the overview pass is restored", restored.state.value.passes.any { it.id == later.id })
+    }
+
+    // ---- Copilot on #106 ----
+
+    /** A calculator that runs [during] once, in the middle of the next calculation, as a user would tap meanwhile. */
+    private class Interrupting : PassCalculator() {
+        var during: (() -> Unit)? = null
+        override fun calculate(tle: TLE, latitude: Double, longitude: Double, start: Date, hoursAhead: Int): CalcResult {
+            during?.let { during = null; it() }
+            return super.calculate(tle, latitude, longitude, start, hoursAhead)
+        }
+    }
+
+    private fun interruptibleViewModel(calc: Interrupting, onDataChanged: suspend () -> Unit = {}) = AppViewModel(
+        keps(), passStore(), settings, calc, { now }, dispatcher, onDataChanged = onDataChanged, ioDispatcher = dispatcher,
+    )
+
+    @Test
+    fun aMergedResultDoesNotComeBackAfterTheModeIsSwitchedDuringItsCalculation() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        calc.during = { vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.ONE) }
+        vm.calculate()
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.ONE, vm.state.value.mode)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull("the cleared file must not be written again", passStore().load())
+    }
+
+    @Test
+    fun aCardTappedDuringACalculationStaysSelected() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+        val tapped = vm.state.value.passes[1]
+        calc.during = { vm.selectPass(tapped.id) }
+        vm.calculate()
+        assertEquals(tapped.catnum, vm.state.value.selectedPass?.catnum)
+        assertEquals(tapped.start.epochSecond.toDouble(), vm.state.value.selectedPass!!.start.epochSecond.toDouble(), 30.0)
+    }
+
+    @Test
+    fun aNewMinimumRefreshesTheWidgetInMergedMode() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        var refreshes = 0
+        val vm = interruptibleViewModel(Interrupting(), onDataChanged = { refreshes++ })
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        val before = refreshes
+        vm.setMinElevation(10)
+        assertTrue("the widget is refreshed", refreshes > before)
+    }
+
+    @Test
+    fun aFreshCalculateDoesNotAddTheOldSelectionOutsideTheNewRange() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        val far = vm.state.value.passes.last { it.start.isAfter(Instant.ofEpochMilli(now + 12 * 3_600_000L)) }
+        vm.selectPass(far.id)
+        vm.setHoursAhead(0) // Next pass only: one pass per satellite
+        vm.calculate()
+        val s = vm.state.value
+        assertTrue("the far pass is not added", s.passes.none { it.id == far.id })
+        assertEquals("one pass per satellite", s.passes.map { it.catnum }.distinct().size, s.passes.size)
+        assertNull(s.selectedPassId)
+    }
+
+    @Test
+    fun theStaleWarningFollowsANewStartTimeInMergedMode() {
+        settings.mySatellites.value = setOf(7530)
+        val vm = viewModel() // the bundled elements are fresh at `now`
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertTrue(vm.state.value.staleSatellites.isEmpty())
+        vm.setStartTime(Instant.ofEpochMilli(now + 40L * 86_400_000L)) // forty days on
+        assertEquals(listOf("AO-07"), vm.state.value.staleSatellites)
+        vm.setStartTime(null)
+        assertTrue(vm.state.value.staleSatellites.isEmpty())
+    }
+
+    @Test
+    fun aStartTimeChangedDuringACalculationKeepsItsStaleWarning() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        calc.during = { vm.setStartTime(Instant.ofEpochMilli(now + 40L * 86_400_000L)) }
+        vm.calculate() // calculated from now, finishing after the start was moved forty days on
+        assertTrue("the warning for the new start time stays", vm.state.value.staleSatellites.isNotEmpty())
+    }
 }

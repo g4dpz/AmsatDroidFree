@@ -84,9 +84,10 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
     val settings = (LocalContext.current.applicationContext as HamSatDroidApp).settings
     val compassProvider = rememberCompassProvider()
     val pass = state.selectedPass
-    // The pass tells which satellite to show; with no pass the selected satellite is shown on its own.
-    val tle = remember(pass, state.selectedCatnum, state.satellites) {
-        viewModel.tleFor(pass?.catnum ?: state.selectedCatnum ?: -1)
+    val activeCatnum = state.activeCatnum
+    // Unified active satellite rule: selected pass / Always up satellite (or picker in ONE mode).
+    val tle = remember(activeCatnum, state.satellites) {
+        activeCatnum?.let(viewModel::tleFor)
     }
 
     // The track of the pass: computed once per pass, off the main thread.
@@ -112,7 +113,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
         }
     }
 
-    val home = remember(state.selectedCatnum) { viewModel.newGroundStation() }
+    val home = remember(activeCatnum) { viewModel.newGroundStation() }
 
     // Compass and aim both need the sensors; aim implies the compass is read even if chart rotation is off.
     val compassEnabled by settings.compassEnabled.state.collectAsStateWithLifecycle()
@@ -199,7 +200,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
                 declination = declination,
                 target = reading?.azEl,
                 pass = pass,
-                satelliteName = pass?.satName ?: state.selectedSatellite?.name,
+                satelliteName = state.activeSatelliteName,
                 formats = formats,
                 compassAvailable = compassProvider.isAvailable,
             )
@@ -412,7 +413,7 @@ fun SkyScreen(viewModel: AppViewModel, keepScreenOn: Boolean, onBack: () -> Unit
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(state.selectedPass?.satName ?: state.selectedSatellite?.name ?: stringResource(R.string.nav_sky)) },
+                title = { Text(state.activeSatelliteName ?: stringResource(R.string.nav_sky)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
