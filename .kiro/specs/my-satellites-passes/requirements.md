@@ -80,7 +80,8 @@ This spec replaces the draft on branch `spec/multi-satellite-passes` (15 Novembe
 ## Requirement 5: Widget (M5)
 
 1. IF M5 is the earliest pass across the list THEN, with the merged list chosen, the widget SHALL show the earliest upcoming pass of the chosen satellites, with the satellite's name, and SHALL refresh when the chosen list or mode changes.
-2. With One satellite chosen the widget SHALL be unchanged.
+2. The widget SHALL use the same calculation as the merged list, including the minimum elevation, so it shows the pass at the top of that list. When no chosen satellite has a pass it SHALL fall back to an Always up satellite; a stationary satellite below the horizon SHALL NOT be shown (review, 3 Dec 2026).
+3. With One satellite chosen the widget SHALL be unchanged.
 
 ## Requirement 6: Performance and quality
 
