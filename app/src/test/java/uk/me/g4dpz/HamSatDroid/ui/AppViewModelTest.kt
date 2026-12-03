@@ -1055,4 +1055,16 @@ class AppViewModelTest {
         vm.setStartTime(null)
         assertTrue(vm.state.value.staleSatellites.isEmpty())
     }
+
+    @Test
+    fun aStartTimeChangedDuringACalculationKeepsItsStaleWarning() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        calc.during = { vm.setStartTime(Instant.ofEpochMilli(now + 40L * 86_400_000L)) }
+        vm.calculate() // calculated from now, finishing after the start was moved forty days on
+        assertTrue("the warning for the new start time stays", vm.state.value.staleSatellites.isNotEmpty())
+    }
 }

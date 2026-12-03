@@ -400,6 +400,7 @@ class AppViewModel(
         calcJob?.cancel()
         val generation = ++calcGeneration
         val total = selection.tles.size
+        val startTimeAtCalc = _state.value.startTime
         _state.update { it.copy(calculating = true, calcDone = 0, calcTotal = total) }
         calcJob = viewModelScope.launch(workDispatcher) {
             try {
@@ -448,7 +449,8 @@ class AppViewModel(
                             passes = summaries,
                             alwaysUp = merged.alwaysUp,
                             leftOutCount = merged.leftOutCount,
-                            staleSatellites = merged.staleSatellites,
+                            // For the start time on screen: it may have been changed while this calculation ran
+                            staleSatellites = if (cur.startTime == startTimeAtCalc) merged.staleSatellites else mergedStaleFor(cur.startTime),
                             selectedPassId = selected,
                             selectedAlwaysUpCatnum = keepAlwaysUp
                                 ?.takeIf { c -> selected == null && merged.alwaysUp.any { up -> up.catnum == c } },
@@ -480,8 +482,11 @@ class AppViewModel(
      * The chosen satellites whose elements are older than the stale limit, measured from the start time (or now), as a
      * merged calculation reports them; shown in My satellites mode before a calculation and after a restore too.
      */
-    private fun mergedStaleNow(): List<String> {
-        val reference = _state.value.startTime?.toEpochMilli() ?: clock()
+    private fun mergedStaleNow(): List<String> = mergedStaleFor(_state.value.startTime)
+
+    /** [mergedStaleNow] for a given start time (null: now). */
+    private fun mergedStaleFor(startTime: Instant?): List<String> {
+        val reference = startTime?.toEpochMilli() ?: clock()
         return MergedPassCalculator.staleNames(SatelliteChoice.forSearch(_tles.value, settings.mySatellites.value).tles, reference)
     }
 
