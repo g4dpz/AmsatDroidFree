@@ -1026,4 +1026,21 @@ class AppViewModelTest {
         vm.setMinElevation(10)
         assertTrue("the widget is refreshed", refreshes > before)
     }
+
+    @Test
+    fun aFreshCalculateDoesNotAddTheOldSelectionOutsideTheNewRange() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        val far = vm.state.value.passes.last { it.start.isAfter(Instant.ofEpochMilli(now + 12 * 3_600_000L)) }
+        vm.selectPass(far.id)
+        vm.setHoursAhead(0) // Next pass only: one pass per satellite
+        vm.calculate()
+        val s = vm.state.value
+        assertTrue("the far pass is not added", s.passes.none { it.id == far.id })
+        assertEquals("one pass per satellite", s.passes.map { it.catnum }.distinct().size, s.passes.size)
+        assertNull(s.selectedPassId)
+    }
 }

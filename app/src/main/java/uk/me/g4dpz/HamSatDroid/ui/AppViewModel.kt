@@ -416,10 +416,20 @@ class AppViewModel(
                 ensureActive()
                 synchronized(resultLock) {
                     if (generation != calcGeneration) return@launch
-                    // The latest selection, not the one when the calculation began: a card tapped meanwhile stays selected
+                    // The selection as it is now, not when the calculation began. keepSelected (a pass from All satellites,
+                    // or the one selected when the minimum changed) is added to the list if missing, but only while it is
+                    // still the selection. A card tapped meanwhile, or a pass selected before a fresh Calculate, is kept
+                    // only if the new list has it: never added, so a new range or Next pass only is not widened by it.
                     val latest = _state.value
-                    val (summaries, selected) = withPass(merged.passes.map { it.summary }, keepSelected ?: latest.selectedPass)
+                    val calculated = merged.passes.map { it.summary }
+                    val latestPass = latest.selectedPass
                     val keepAlwaysUp = latest.selectedAlwaysUpCatnum
+                    val movedOn = keepAlwaysUp != null || (latestPass != null && latestPass.id != keepSelected?.id)
+                    val (summaries, selected) = if (!movedOn) {
+                        withPass(calculated, keepSelected)
+                    } else {
+                        calculated to latestPass?.let { p -> sameIn(calculated, p)?.id }
+                    }
                     // Saved from the list as shown, so a pass added by withPass (one opened from All satellites outside the
                     // range) is restored too
                     val raws = merged.passes.associate { it.summary.id to it.raw }
@@ -498,10 +508,13 @@ class AppViewModel(
      */
     private fun withPass(passes: List<PassSummary>, extra: PassSummary?): Pair<List<PassSummary>, String?> {
         if (extra == null) return passes to null
-        val same = passes.firstOrNull {
-            it.catnum == extra.catnum && it.start.isBefore(extra.end) && extra.start.isBefore(it.end)
-        }
+        val same = sameIn(passes, extra)
         return if (same != null) passes to same.id else (passes + extra).sortedBy { it.start } to extra.id
+    }
+
+    /** The pass in [passes] that is [pass] calculated again (same satellite, overlapping in time), if any. */
+    private fun sameIn(passes: List<PassSummary>, pass: PassSummary): PassSummary? = passes.firstOrNull {
+        it.catnum == pass.catnum && it.start.isBefore(pass.end) && pass.start.isBefore(it.end)
     }
 
     private fun showFailure(header: PassHeader) {
@@ -620,9 +633,12 @@ class AppViewModel(
             val currentMode = settings.passesMode.value
             val lat = LocationText.toDegrees(settings.homeLat.value)
             val lon = LocationText.toDegrees(settings.homeLon.value)
-            passStore.load()?.let { stored ->
-                // Ignore a saved file from the other mode (Requirement 4.3).
-                if (stored.mode == currentMode) {
+            // A mode switch or a new chosen list while this runs (it is off the main thread) bumps the generation and
+            // deletes the file; the restore then publishes nothing, so a stale list cannot reappear
+            val restoreGeneration = calcGeneration
+            passStore.load()?.let { stored -> synchronized(resultLock) {
+                // Ignore a saved file from the other mode (Requirement 4.3), or one invalidated meanwhile.
+                if (stored.mode == currentMode && restoreGeneration == calcGeneration && _state.value.mode == currentMode) {
                     // Passes that ended while the app was closed are not passes to come; a list with none left shows nothing
                     val now = clock()
                     val toCome = stored.entries.filter { e -> e.pass.endTime.time > now }
@@ -647,7 +663,7 @@ class AppViewModel(
                         )
                     }
                 }
-            }
+            } }
         }
 
         // Until the first successful download only the elements shipped with the app are available, so fetch once
