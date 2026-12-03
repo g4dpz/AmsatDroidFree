@@ -45,5 +45,6 @@ Precise location is not needed. Android's approximate location is good to about 
 ## Requirement 4: Quality
 
 1. Unit tests SHALL cover the permission the fetcher asks for, and the provider chosen on Android 10, 11 and 12 or later (L2).
-2. The location button SHALL be checked on the Galaxy A6 (Android 10), the SM-T225 tablet (Android 14, no GPS) and an emulator, with location on and off and with the permission granted, denied and "approximate" chosen.
-3. Layouts SHALL be checked at the default font size, in light, dark and red night.
+2. The location button SHALL be checked on the Galaxy A6 (Android 10), the SM-T225 tablet (Android 14, no GPS) and an emulator, with location on and off and with the permission granted and denied. A precise permission granted by an earlier version SHALL be checked separately, by updating over 2.5.0.
+3. WHEN the device has no usable location provider THEN the button SHALL ask for nothing and the message of 2.3 SHALL be shown.
+4. Layouts SHALL be checked at the default font size, in light, dark and red night.

@@ -10,7 +10,7 @@
 ## The change (assuming L1: one button, L2: fused where it exists)
 
 - **Manifest:** remove `ACCESS_FINE_LOCATION`. Check the merged manifest (`app/build/intermediates/merged_manifests/`) for a library adding it back; if one does, remove it with `tools:node="remove"`.
-- **Provider:** a pure `LocationProviders.choose(sdkInt, available)` in `location/`: `FUSED_PROVIDER` on API 31+ when it is present, else `NETWORK_PROVIDER`. Unit-tested.
+- **Provider:** a pure `LocationProviders.choose(sdkInt, available): String?` in `location/`: `FUSED_PROVIDER` on API 31+ when it is present, else `NETWORK_PROVIDER` when it is present, else null. With null the fetcher returns a new `Outcome.NoProvider` without asking for anything, and the editor shows the message of Requirement 2.3 (type the locator). Unit-tested, including the no-provider case.
 - **Fetcher:** `missingPermissions()` asks for `ACCESS_COARSE_LOCATION` only; `request()` takes no provider and uses the chosen one. `hasGps` goes.
 - **Editor:** one `OutlinedButton`, **Use my location** (new string `settings_use_my_location`); the GPS button, `settings_use_gps`, `settings_use_network` and `settings_no_gps` go. The result message becomes "Location set to … (approximate, about N m)". A message for no fix suggests typing the locator.
 - **Docs:** wiki Help and Privacy-Policy, `docs/play-store-upload.md`, `docs/PRIVACY_POLICY_DRAFT.md` (untracked, left alone), README if it mentions GPS.
