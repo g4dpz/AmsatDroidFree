@@ -284,7 +284,12 @@ class AppViewModel(
                 savePasses(tle)
             } finally {
                 if (generation == calcGeneration) {
-                    _state.update { it.copy(calculating = false, calculationsDone = it.calculationsDone + 1) }
+                    _state.update {
+                        it.copy(
+                            calculating = false,
+                            calculationsDone = if (keepSelected == null) it.calculationsDone + 1 else it.calculationsDone,
+                        )
+                    }
                 }
             }
         }

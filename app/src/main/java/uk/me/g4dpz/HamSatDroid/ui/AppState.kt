@@ -40,7 +40,7 @@ data class AppUiState(
     val header: PassHeader? = null,
     val selectedPassId: String? = null,
     val calculating: Boolean = false,
-    /** Goes up by one each time a calculation finishes, whatever its result; the passes list scrolls to the top on it. */
+    /** Goes up by one each time a user calculation finishes (not a recalculation keeping a selected pass); the passes list scrolls to the top on it. */
     val calculationsDone: Int = 0,
     val downloadingKeps: Boolean = false,
 ) {

@@ -363,14 +363,16 @@ private fun PassesPane(
         val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
         val passColors = passCardColors()
         val stackPickers = PassesPaneLayout.stackPickers(maxWidth.value)
-        // Only the passes that reach the minimum elevation, plus the selected one, and none that has finished: a pass
-        // that ends while the list is open goes from it (checked each tick; the list redraws only when it changes).
-        // Nothing is removed from the state.
-        val visible by remember(state.passes, minElevation, state.selectedPassId) {
+        // Only the passes that have not finished yet; checked each tick, redrawing only when a pass leaves.
+        val activePasses by remember(state.passes) {
             derivedStateOf {
                 val now = Instant.ofEpochMilli(tickerState.value)
-                PassFilter.visible(state.passes, minElevation, state.selectedPassId).filter { !it.isOver(now) }
+                state.passes.filter { !it.isOver(now) }
             }
+        }
+        // Only the active passes that reach the minimum elevation, plus the selected one; nothing is removed from state.
+        val visible by remember(minElevation, state.selectedPassId) {
+            derivedStateOf { PassFilter.visible(activePasses, minElevation, state.selectedPassId) }
         }
         // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
@@ -415,9 +417,8 @@ private fun PassesPane(
             }
         }
         val passes: LazyListScope.() -> Unit = {
-            
-            if ((state.hoursAhead > 0 || state.header is PassHeader.Restored) && minElevation > 0 && state.passes.isNotEmpty() &&
-                state.passes.none { it.maxElevationDeg >= minElevation }
+            if ((state.hoursAhead > 0 || state.header is PassHeader.Restored) && minElevation > 0 && activePasses.isNotEmpty() &&
+                activePasses.none { it.maxElevationDeg >= minElevation }
             ) {
                 item(key = "none-reach-minimum") {
                     Text(
@@ -575,7 +576,7 @@ private fun PassesControls(
 
         when {
             state.loading -> Text(stringResource(R.string.passes_loading))
-                        state.header != null -> {
+            state.header != null -> {
                 // A fresh calculation needs no paragraph: the satellite, the range and the start time are in the controls
                 if (state.header !is PassHeader.Predictions) {
                     Text(state.header.text(formats), style = MaterialTheme.typography.bodyMedium)
@@ -618,7 +619,7 @@ private fun PassCard(
         border = passCardBorder(style, selected, MaterialTheme.colorScheme.primary),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        // A grey card further ahead than the alert lead time has no pill; the row then holds only the bell, if any
+            // A grey card further ahead than the alert lead time has no pill; the row then holds only the bell, if any
             if (timing.hasPill || hasAlert) Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -629,7 +630,7 @@ private fun PassCard(
                     Icon(
                         Icons.Filled.Notifications,
                         contentDescription = stringResource(R.string.alert_bell),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = style.content,
                     )
                 }
             }

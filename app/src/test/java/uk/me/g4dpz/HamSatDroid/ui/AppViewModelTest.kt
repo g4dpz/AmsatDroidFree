@@ -777,6 +777,7 @@ class AppViewModelTest {
         assertEquals(1, s.passes.count { it.start.isBefore(fromOverview.end) && fromOverview.start.isBefore(it.end) })
         assertNotNull(s.selectedPass)
         assertEquals(calculated.startTime.toInstant(), s.selectedPass!!.start)
+        assertEquals("keeping a selected pass does not scroll the list back to the top", 0, s.calculationsDone)
     }
 
     @Test

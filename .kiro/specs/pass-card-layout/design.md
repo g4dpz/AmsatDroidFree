@@ -33,11 +33,11 @@ A first version of all of this is in the trial branch `try/pass-card`, built and
 
 David's own implementation is the one adopted (P9); where it differs from the notes above, it wins.
 
-- `domain/PassTiming.kt`: `PassTiming { VISIBLE, SOON, LATER, ENDED }` and `PassTiming.at(start, end, now, leadMinutes)`, with `countdownTarget` (LOS while visible, AOS before, none after). Tested in `PassTimingTest`. It takes the place of `PassCardState`.
-- `ui/PassCardColors.kt`: the colour sets for light, dark and red night; `NightPaletteTest` checks the red night ones.
-- `ui/components/PassStatusPill.kt`: `PassCountdownPill` ("AOS in", "LOS in", "Ended") and `AlwaysUpPill`; `passCardColorsFor` and `passCardBorder` for the card.
-- Used in `PassesScreen.kt`, `OverviewScreen.kt` (All satellites) and `ContactPlannerScreen.kt` (contact windows and usable-now cards). The string `overview_aos_ago` is replaced by `pass_ended`.
-- Still to check against Requirement 2.6 (contrast) and the review points above (tick scope, scroll reset, day headings).
+- `domain/PassTiming.kt`: `PassTiming { VISIBLE, SOON, LATER, ENDED }` and `PassTiming.at(start, end, now, leadMinutes)`, with `hasPill` (`this != LATER`) and `countdownTarget` (LOS while visible, AOS before, none after). Tested in `PassTimingTest`. It takes the place of `PassCardState`.
+- `ui/PassCardColors.kt`: the colour sets for light, dark and red night (chosen via `LocalDarkTheme` and `LocalRedNight`, not guessed from colours), plus `passCardColorsFor` and `passCardBorder`. Checked by `NightPaletteTest` (pure red only) and `PassCardColorsTest` (4.5:1 light/dark, 3:1 red night, outlined-soon vs filled-visible pills).
+- `ui/components/PassStatusPill.kt`: `COUNTDOWN_TICK_MILLIS`, `PassCountdownPill` ("AOS in", "LOS in", "Ended") and `AlwaysUpPill`.
+- Used in `PassesScreen.kt`, `OverviewScreen.kt` (All satellites, without duplicating a pass already under Up now) and `ContactPlannerScreen.kt` (contact windows and usable-now cards). Finished passes and contact windows leave the list via `derivedStateOf` on the ticker; `calculationsDone` scrolls the passes list to the top on a new calculation. The string `overview_aos_ago` is replaced by `pass_ended`.
+- Still to do from the card layout spec: compact OscarWatch card layout (Task 1.3) and day headings (Task 2.1).
 
 ## What does not change
 
