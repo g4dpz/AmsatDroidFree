@@ -5,8 +5,12 @@ import android.content.Context
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.data.LocationText
 import uk.me.g4dpz.HamSatDroid.data.createKepsRepository
+import uk.me.g4dpz.HamSatDroid.domain.CalcResult
 import uk.me.g4dpz.HamSatDroid.domain.HomeLocation
+import uk.me.g4dpz.HamSatDroid.domain.PassCalculator
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
+import uk.me.g4dpz.HamSatDroid.domain.PassesMode
+import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteMotion
 import uk.me.g4dpz.satellite.GroundStationPosition
 import uk.me.g4dpz.satellite.InvalidTleException
@@ -18,7 +22,7 @@ import java.util.Date
 /**
  * Works out what the next-pass widget should show, using the same prediction code as the app. The decision of which
  * state to show is a pure function ([decide]) so it can be unit tested; [compute] wires in the stored keps, the last
- * selected satellite and the home location.
+ * selected satellite (or chosen satellites in [PassesMode.MINE]) and the home location.
  */
 object WidgetUpdater {
 
@@ -49,8 +53,13 @@ object WidgetUpdater {
         if (latitude == null || longitude == null) return WidgetState.NoLocation
         if (!HomeLocation.isSet(settings.homeLat.value, settings.homeLon.value)) return WidgetState.NoLocation
 
+        val allTles = createKepsRepository(context).load().tles
+        if (settings.passesMode.value == PassesMode.MINE) {
+            return computeMerged(allTles, settings.mySatellites.value, latitude, longitude, nowMillis)
+        }
+
         val catnum = settings.selectedCatnum.value.takeIf { it > 0 }
-        val tle = catnum?.let { c -> createKepsRepository(context).load().tles.firstOrNull { it.catnum == c } }
+        val tle = catnum?.let { c -> allTles.firstOrNull { it.catnum == c } }
         if (tle == null) return WidgetState.NoSatellite
 
         return try {
@@ -72,6 +81,50 @@ object WidgetUpdater {
             WidgetState.Error
         } catch (e: RuntimeException) {
             WidgetState.Error
+        }
+    }
+
+    /**
+     * Earliest upcoming (or in-progress) pass across the user's chosen satellites, for [PassesMode.MINE] (M5).
+     * Falls back to an Always up stationary satellite when no chosen satellite has passes.
+     */
+    fun computeMerged(
+        allTles: List<TLE>,
+        chosen: Set<Int>,
+        latitude: Double,
+        longitude: Double,
+        nowMillis: Long,
+        calculator: PassCalculator = PassCalculator(),
+    ): WidgetState {
+        val selection = SatelliteChoice.forSearch(allTles, chosen)
+        if (selection.tles.isEmpty()) return WidgetState.NoSatellite
+
+        val now = Date(nowMillis)
+        var earliest: PassSummary? = null
+        var firstStationaryUp: WidgetState.Stationary? = null
+        var firstStationaryDown: WidgetState.Stationary? = null
+
+        for (tle in selection.tles) {
+            when (val result = calculator.calculate(tle, latitude, longitude, now, 0)) {
+                is CalcResult.Passes -> {
+                    val pass = result.passes.firstOrNull()?.let { PassSummary.from(it, tle.catnum, tle.name) } ?: continue
+                    if (earliest == null || pass.start.isBefore(earliest.start)) {
+                        earliest = pass
+                    }
+                }
+                is CalcResult.Stationary -> {
+                    val state = WidgetState.Stationary(tle.name, result.position)
+                    if (result.position.isUp && firstStationaryUp == null) firstStationaryUp = state
+                    else if (!result.position.isUp && firstStationaryDown == null) firstStationaryDown = state
+                }
+                else -> Unit
+            }
+        }
+        return when {
+            earliest != null -> WidgetState.Ready(earliest.satName, earliest)
+            firstStationaryUp != null -> firstStationaryUp
+            firstStationaryDown != null -> firstStationaryDown
+            else -> WidgetState.Error
         }
     }
 }

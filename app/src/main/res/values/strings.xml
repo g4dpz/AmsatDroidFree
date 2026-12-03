@@ -103,6 +103,9 @@
     <string name="settings_open_app_settings">Open app settings</string>
 
     <!-- Passes screen -->
+    <string name="passes_mode_one">One satellite</string>
+    <string name="passes_mode_mine">My satellites</string>
+    <string name="passes_chosen_and_more">%1$s and %2$d more</string>
     <string name="passes_satellite_label">Satellite</string>
     <string name="passes_range_label">Calculate passes for the next</string>
     <string name="passes_starting_now">Starting: now</string>
@@ -113,6 +116,14 @@
     <string name="passes_sky_view">Sky view</string>
     <string name="passes_loading">Loading satellites…</string>
     <string name="passes_none_yet">Choose a satellite and press Calculate pass.</string>
+    <string name="passes_none_yet_mine">Press Calculate pass to see passes for your satellites.</string>
+    <string name="passes_always_up_title">Always up</string>
+    <plurals name="passes_merged_left_out">
+        <item quantity="one">%1$d satellite could not be calculated and was left out.</item>
+        <item quantity="other">%1$d satellites could not be calculated and were left out.</item>
+    </plurals>
+    <string name="passes_merged_stale">Old orbital elements for %1$s — predictions may be wrong. Update the keps from the menu.</string>
+    <string name="passes_merged_stale_and_more">Old orbital elements for %1$s and %2$d more — predictions may be wrong. Update the keps from the menu.</string>
     <plurals name="passes_elements_stale">
         <item quantity="one">The elements for %1$s are %2$d day old, so predictions may be wrong. Update the keps from the menu.</item>
         <item quantity="other">The elements for %1$s are %2$d days old, so predictions may be wrong. Update the keps from the menu.</item>
@@ -222,6 +233,15 @@
     <string name="header_location_not_set">Your home location is not set yet. Use Set up above to choose it, so passes are calculated for where you are.</string>
     <string name="header_invalid_location">Your home latitude or longitude is not a valid number. Please check the settings.</string>
     <string name="header_restored">Passes for %1$s, calculated %2$s:</string>
+    <string name="header_restored_merged">Passes for your satellites, calculated %1$s:</string>
+    <plurals name="header_merged_no_passes">
+        <item quantity="one">No passes found for your satellites in the next %1$d hour.</item>
+        <item quantity="other">No passes found for your satellites in the next %1$d hours.</item>
+    </plurals>
+    <plurals name="header_merged_no_pass_reaches">
+        <item quantity="one">No pass of your satellites reaches %1$d° in the next %2$d hour.</item>
+        <item quantity="other">No pass of your satellites reaches %1$d° in the next %2$d hours.</item>
+    </plurals>
     <string name="header_error">Could not calculate passes: %1$s</string>
 
     <!-- A pass in the list -->

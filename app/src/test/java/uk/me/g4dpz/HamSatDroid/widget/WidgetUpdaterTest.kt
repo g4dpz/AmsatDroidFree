@@ -2,12 +2,16 @@
 package uk.me.g4dpz.HamSatDroid.widget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import uk.me.g4dpz.HamSatDroid.domain.CalcResult
+import uk.me.g4dpz.HamSatDroid.domain.PassCalculator
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
 import uk.me.g4dpz.HamSatDroid.domain.PoleCrossing
 import uk.me.g4dpz.satellite.TLE
 import java.io.File
 import java.time.Instant
+import java.util.Date
 
 class WidgetUpdaterTest {
 
@@ -46,5 +50,27 @@ class WidgetUpdaterTest {
     fun `ready with the pass and the keps name`() {
         val state = WidgetUpdater.decide(51.5, -0.1, tle, pass, false)
         assertEquals(WidgetState.Ready("AO-07", pass), state)
+    }
+
+    @Test
+    fun `merged widget picks the earliest upcoming pass across chosen satellites`() {
+        val all = File("src/main/res/raw/nasabare.txt").inputStream().use { TLE.importSat(it) }
+        val ao07 = all.first { it.name == "AO-07" }
+        val rs22 = all.first { it.name == "RS-22" }
+        val nowMillis = 1264723200000L
+        val calc = PassCalculator()
+        val aoPass = (calc.calculate(ao07, 51.5, -0.1, Date(nowMillis), 0) as CalcResult.Passes).passes.first()
+        val rsPass = (calc.calculate(rs22, 51.5, -0.1, Date(nowMillis), 0) as CalcResult.Passes).passes.first()
+        val expectedName = if (aoPass.startTime.before(rsPass.startTime)) ao07.name else rs22.name
+
+        val state = WidgetUpdater.computeMerged(all, setOf(ao07.catnum, rs22.catnum), 51.5, -0.1, nowMillis)
+        assertTrue(state is WidgetState.Ready)
+        assertEquals(expectedName, (state as WidgetState.Ready).satName)
+    }
+
+    @Test
+    fun `merged widget reports NoSatellite when chosen list has none in elements`() {
+        val all = File("src/main/res/raw/nasabare.txt").inputStream().use { TLE.importSat(it) }
+        assertEquals(WidgetState.NoSatellite, WidgetUpdater.computeMerged(all, setOf(999999), 51.5, -0.1, 1264723200000L))
     }
 }

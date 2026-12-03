@@ -120,6 +120,24 @@ sealed interface PassHeader {
     /** The list shown was restored from the previous session; the location it was calculated for is not kept. */
     data class Restored(val satName: String, val computedAt: Instant) : PassHeader
 
+    /** Merged passes were found across the user's chosen satellites. [hoursAhead] is 0 for "next pass only". */
+    data class MergedPredictions(
+        val latitude: Double,
+        val longitude: Double,
+        val locator: String,
+        val hoursAhead: Int,
+        val startTime: Instant,
+    ) : PassHeader
+
+    /** Merged calculation found no passes (and no Always up satellites) in the window. */
+    data class MergedNoPasses(val searchedHours: Int) : PassHeader
+
+    /** Merged "Next pass only" with a minimum elevation found no pass reaching [minElevationDeg]. */
+    data class MergedNoPassReaches(val minElevationDeg: Int, val searchedHours: Int) : PassHeader
+
+    /** Merged list restored from the previous session. */
+    data class RestoredMerged(val computedAt: Instant) : PassHeader
+
     /** Something unexpected went wrong during the calculation. */
     data class Error(val message: String) : PassHeader
 }

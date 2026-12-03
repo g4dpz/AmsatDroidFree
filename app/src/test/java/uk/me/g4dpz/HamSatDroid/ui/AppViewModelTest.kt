@@ -805,4 +805,110 @@ class AppViewModelTest {
         vm.showPass(stranger)
         assertEquals(before, vm.state.value)
     }
+
+    // ---- My satellites (merged) mode ----
+
+    @Test
+    fun mergedModeCalculatesAllChosenSatellitesAndSavesSchema2() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+
+        val s = vm.state.value
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, s.mode)
+        assertTrue("expected passes from multiple satellites", s.passes.map { it.catnum }.toSet().size >= 2)
+        assertEquals(s.passes.sortedWith(compareBy<uk.me.g4dpz.HamSatDroid.domain.PassSummary> { it.start }.thenBy { it.satName }), s.passes)
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, passStore().load()!!.mode)
+    }
+
+    @Test
+    fun switchingModeClearsScreenAndDeletesSavedPasses() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setHoursAhead(12)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        assertNotNull(passStore().load())
+
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(vm.state.value.header)
+        assertNull(passStore().load())
+    }
+
+    @Test
+    fun changingChosenListClearsResultsInMineModeOnly() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setHoursAhead(12)
+
+        // ONE mode: editing chosen list leaves single-satellite results alone
+        vm.calculate()
+        val onePasses = vm.state.value.passes
+        assertTrue(onePasses.isNotEmpty())
+        settings.mySatellites.value = setOf(7530)
+        assertEquals(onePasses, vm.state.value.passes)
+        assertNotNull(passStore().load())
+
+        // MINE mode: editing chosen list clears screen and deletes saved file
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        settings.mySatellites.value = setOf(7530, 25509)
+        vm.calculate()
+        assertTrue(vm.state.value.passes.isNotEmpty())
+        settings.mySatellites.value = setOf(7530)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(passStore().load())
+    }
+
+    @Test
+    fun selectingPassInMineModeDoesNotChangeSelectedCatnum() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.selectSatellite(7530)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+
+        val otherPass = vm.state.value.passes.first { it.catnum == 25509 }
+        vm.selectPass(otherPass.id)
+        assertEquals(7530, vm.state.value.selectedCatnum)
+        assertEquals(25509, vm.state.value.activeCatnum)
+        assertEquals(otherPass.satName, vm.state.value.activeSatelliteName)
+    }
+
+    @Test
+    fun showPassInMineModeStaysInMineModeAndKeepsPassSelected() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val vm = viewModel()
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        val calculated = (PassCalculator().calculate(
+            vm.tleFor(25509)!!, 51.5, -0.1, Date(now), 12,
+        ) as CalcResult.Passes).passes.first()
+        val fromOverview = uk.me.g4dpz.HamSatDroid.domain.PassSummary.from(calculated, 25509, "SO-33")
+        vm.showPass(fromOverview)
+
+        val s = vm.state.value
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE, s.mode)
+        assertEquals(25509, s.activeCatnum)
+        assertNotNull(s.selectedPass)
+        assertTrue("merged list includes passes from chosen satellites", s.passes.map { it.catnum }.toSet().contains(7530))
+    }
+
+    @Test
+    fun restoreIgnoresSavedFileFromOtherMode() {
+        settings.passesMode.value = uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE
+        // Save a ONE-mode file while remembered mode is MINE
+        val old = (PassCalculator().calculate(
+            File("src/main/res/raw/nasabare.txt").inputStream().use { TLE.importSat(it) }.first { it.catnum == 7530 },
+            51.5, -0.1, Date(now), 12,
+        ) as CalcResult.Passes).passes
+        passStore().save(StoredPasses(7530, "AO-07", now - 60_000, 12, old))
+
+        val vm = viewModel()
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull(vm.state.value.header)
+    }
 }
