@@ -971,4 +971,59 @@ class AppViewModelTest {
         val restored = viewModel()
         assertTrue("the overview pass is restored", restored.state.value.passes.any { it.id == later.id })
     }
+
+    // ---- Copilot on #106 ----
+
+    /** A calculator that runs [during] once, in the middle of the next calculation, as a user would tap meanwhile. */
+    private class Interrupting : PassCalculator() {
+        var during: (() -> Unit)? = null
+        override fun calculate(tle: TLE, latitude: Double, longitude: Double, start: Date, hoursAhead: Int): CalcResult {
+            during?.let { during = null; it() }
+            return super.calculate(tle, latitude, longitude, start, hoursAhead)
+        }
+    }
+
+    private fun interruptibleViewModel(calc: Interrupting, onDataChanged: suspend () -> Unit = {}) = AppViewModel(
+        keps(), passStore(), settings, calc, { now }, dispatcher, onDataChanged = onDataChanged, ioDispatcher = dispatcher,
+    )
+
+    @Test
+    fun aMergedResultDoesNotComeBackAfterTheModeIsSwitchedDuringItsCalculation() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        calc.during = { vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.ONE) }
+        vm.calculate()
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.PassesMode.ONE, vm.state.value.mode)
+        assertTrue(vm.state.value.passes.isEmpty())
+        assertNull("the cleared file must not be written again", passStore().load())
+    }
+
+    @Test
+    fun aCardTappedDuringACalculationStaysSelected() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        val calc = Interrupting()
+        val vm = interruptibleViewModel(calc)
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        vm.setHoursAhead(12)
+        vm.calculate()
+        val tapped = vm.state.value.passes[1]
+        calc.during = { vm.selectPass(tapped.id) }
+        vm.calculate()
+        assertEquals(tapped.catnum, vm.state.value.selectedPass?.catnum)
+        assertEquals(tapped.start.epochSecond.toDouble(), vm.state.value.selectedPass!!.start.epochSecond.toDouble(), 30.0)
+    }
+
+    @Test
+    fun aNewMinimumRefreshesTheWidgetInMergedMode() {
+        settings.mySatellites.value = setOf(7530, 25509)
+        var refreshes = 0
+        val vm = interruptibleViewModel(Interrupting(), onDataChanged = { refreshes++ })
+        vm.setPassesMode(uk.me.g4dpz.HamSatDroid.domain.PassesMode.MINE)
+        val before = refreshes
+        vm.setMinElevation(10)
+        assertTrue("the widget is refreshed", refreshes > before)
+    }
 }

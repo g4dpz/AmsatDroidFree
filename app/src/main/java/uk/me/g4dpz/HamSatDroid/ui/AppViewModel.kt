@@ -125,8 +125,15 @@ class AppViewModel(
     private var kepsModified: Long? = null
     private var calcJob: Job? = null
 
-    /** Counts calculations started; see [calculate]. Only touched from the callers' thread (the main thread). */
+    /**
+     * Counts calculations started, and is bumped when results are invalidated (a change of mode or of the chosen list);
+     * a calculation publishes and saves only while its generation is still current. The check, the publishing and
+     * the saving happen under [resultLock], as does invalidation, so a result finishing on the worker thread just as
+     * the user switches mode cannot reappear, or recreate `passes.json`, after it was cleared.
+     */
+    @Volatile
     private var calcGeneration = 0
+    private val resultLock = Any()
     private var rawPasses: List<StoredPass> = emptyList()
 
     // Declared before init: the first load starts there.
@@ -145,6 +152,8 @@ class AppViewModel(
         viewModelScope.launch {
             settings.overviewMinElevation.state.drop(1).collect {
                 val current = _state.value
+                // The My satellites widget applies the minimum too, so it is refreshed now, not at its next half hour
+                if (current.mode == PassesMode.MINE) viewModelScope.launch { onDataChanged() }
                 val ready = when (current.mode) {
                     PassesMode.ONE -> current.selectedCatnum != null
                     PassesMode.MINE -> SatelliteChoice.forSearch(_tles.value, settings.mySatellites.value).tles.isNotEmpty()
@@ -298,63 +307,65 @@ class AppViewModel(
                     calculator.calculate(tle, lat, lon, Date.from(start), hours)
                 }
                 ensureActive() // a newer calculation has replaced this one
-                if (generation != calcGeneration) return@launch // or the location/mode changed meanwhile
-                val locator = IaruLocator(lat, lon).toMaidenhead()
-                when (result) {
-                    is CalcResult.Passes -> {
-                        rawPasses = result.passes.map { StoredPass(tle.catnum, tle.name, it) }
-                        val calculated = result.passes.map { PassSummary.from(it, tle.catnum, tle.name) }
-                        val (summaries, selected) = withPass(calculated, keepSelected)
-                        _state.update {
-                            it.copy(
-                                passes = summaries,
-                                alwaysUp = emptyList(),
-                                leftOutCount = 0,
-                                staleSatellites = emptyList(),
-                                // Only while this satellite is still the selected one: the user may have chosen another
-                                // while the calculation ran, and its sky view must not show this pass.
-                                selectedPassId = selected.takeIf { _ -> it.selectedCatnum == tle.catnum },
-                                selectedAlwaysUpCatnum = null,
-                                header = PassHeader.Predictions(tle.name, lat, lon, locator, hours, start),
-                            )
+                synchronized(resultLock) {
+                    if (generation != calcGeneration) return@launch // or the location/mode changed meanwhile
+                    val locator = IaruLocator(lat, lon).toMaidenhead()
+                    when (result) {
+                        is CalcResult.Passes -> {
+                            rawPasses = result.passes.map { StoredPass(tle.catnum, tle.name, it) }
+                            val calculated = result.passes.map { PassSummary.from(it, tle.catnum, tle.name) }
+                            val (summaries, selected) = withPass(calculated, keepSelected)
+                            _state.update {
+                                it.copy(
+                                    passes = summaries,
+                                    alwaysUp = emptyList(),
+                                    leftOutCount = 0,
+                                    staleSatellites = emptyList(),
+                                    // Only while this satellite is still the selected one: the user may have chosen another
+                                    // while the calculation ran, and its sky view must not show this pass.
+                                    selectedPassId = selected.takeIf { _ -> it.selectedCatnum == tle.catnum },
+                                    selectedAlwaysUpCatnum = null,
+                                    header = PassHeader.Predictions(tle.name, lat, lon, locator, hours, start),
+                                )
+                            }
                         }
-                    }
-                    is CalcResult.NoPassReaches -> {
-                        rawPasses = emptyList()
-                        _state.update {
-                            it.copy(
-                                passes = listOfNotNull(keepSelected),
-                                alwaysUp = emptyList(),
-                                leftOutCount = 0,
-                                staleSatellites = emptyList(),
-                                selectedPassId = keepSelected?.id.takeIf { _ -> it.selectedCatnum == tle.catnum },
-                                selectedAlwaysUpCatnum = null,
-                                header = PassHeader.NoPassReaches(
-                                    tle.name, lat, lon, locator, result.minElevationDeg, result.searchedHours,
-                                ),
-                            )
+                        is CalcResult.NoPassReaches -> {
+                            rawPasses = emptyList()
+                            _state.update {
+                                it.copy(
+                                    passes = listOfNotNull(keepSelected),
+                                    alwaysUp = emptyList(),
+                                    leftOutCount = 0,
+                                    staleSatellites = emptyList(),
+                                    selectedPassId = keepSelected?.id.takeIf { _ -> it.selectedCatnum == tle.catnum },
+                                    selectedAlwaysUpCatnum = null,
+                                    header = PassHeader.NoPassReaches(
+                                        tle.name, lat, lon, locator, result.minElevationDeg, result.searchedHours,
+                                    ),
+                                )
+                            }
                         }
-                    }
-                    CalcResult.NoPasses -> {
-                        rawPasses = emptyList()
-                        _state.update {
-                            it.copy(
-                                passes = listOfNotNull(keepSelected),
-                                alwaysUp = emptyList(),
-                                leftOutCount = 0,
-                                staleSatellites = emptyList(),
-                                selectedPassId = keepSelected?.id.takeIf { _ -> it.selectedCatnum == tle.catnum },
-                                selectedAlwaysUpCatnum = null,
-                                header = PassHeader.NoPasses(tle.name, lat, lon, locator, NO_PASS_SEARCH_HOURS),
-                            )
+                        CalcResult.NoPasses -> {
+                            rawPasses = emptyList()
+                            _state.update {
+                                it.copy(
+                                    passes = listOfNotNull(keepSelected),
+                                    alwaysUp = emptyList(),
+                                    leftOutCount = 0,
+                                    staleSatellites = emptyList(),
+                                    selectedPassId = keepSelected?.id.takeIf { _ -> it.selectedCatnum == tle.catnum },
+                                    selectedAlwaysUpCatnum = null,
+                                    header = PassHeader.NoPasses(tle.name, lat, lon, locator, NO_PASS_SEARCH_HOURS),
+                                )
+                            }
                         }
+                        is CalcResult.Stationary -> showFailure(PassHeader.Stationary(tle.name, result.position))
+                        CalcResult.BadElements -> showFailure(PassHeader.BadElements)
+                        CalcResult.UnknownSatellite -> showFailure(PassHeader.UnknownSatellite)
+                        is CalcResult.Error -> showFailure(PassHeader.Error(result.message))
                     }
-                    is CalcResult.Stationary -> showFailure(PassHeader.Stationary(tle.name, result.position))
-                    CalcResult.BadElements -> showFailure(PassHeader.BadElements)
-                    CalcResult.UnknownSatellite -> showFailure(PassHeader.UnknownSatellite)
-                    is CalcResult.Error -> showFailure(PassHeader.Error(result.message))
+                    saveOnePasses(tle)
                 }
-                saveOnePasses(tle)
             } finally {
                 if (generation == calcGeneration) {
                     _state.update {
@@ -383,8 +394,6 @@ class AppViewModel(
         calcJob?.cancel()
         val generation = ++calcGeneration
         val total = selection.tles.size
-        // An Always up card has no pass to carry through like keepSelected; keep it selected if it is still up
-        val keepAlwaysUp = _state.value.selectedAlwaysUpCatnum
         _state.update { it.copy(calculating = true, calcDone = 0, calcTotal = total) }
         calcJob = viewModelScope.launch(workDispatcher) {
             try {
@@ -405,32 +414,37 @@ class AppViewModel(
                     },
                 )
                 ensureActive()
-                if (generation != calcGeneration) return@launch
-                val (summaries, selected) = withPass(merged.passes.map { it.summary }, keepSelected)
-                // Saved from the list as shown, so a pass added by withPass (one opened from All satellites outside the
-                // range) is restored too
-                val raws = merged.passes.associate { it.summary.id to it.raw }
-                rawPasses = summaries.map { StoredPass(it.catnum, it.satName, raws[it.id] ?: it.toSatPassTime()) }
-                val header = when {
-                    summaries.isNotEmpty() || merged.alwaysUp.isNotEmpty() ->
-                        PassHeader.MergedPredictions
-                    hours == 0 && minElevation > 0 && merged.anyBelowMinimum ->
-                        PassHeader.MergedNoPassReaches(minElevation, NO_PASS_SEARCH_HOURS)
-                    else -> PassHeader.MergedNoPasses(if (hours > 0) hours else NO_PASS_SEARCH_HOURS)
+                synchronized(resultLock) {
+                    if (generation != calcGeneration) return@launch
+                    // The latest selection, not the one when the calculation began: a card tapped meanwhile stays selected
+                    val latest = _state.value
+                    val (summaries, selected) = withPass(merged.passes.map { it.summary }, keepSelected ?: latest.selectedPass)
+                    val keepAlwaysUp = latest.selectedAlwaysUpCatnum
+                    // Saved from the list as shown, so a pass added by withPass (one opened from All satellites outside the
+                    // range) is restored too
+                    val raws = merged.passes.associate { it.summary.id to it.raw }
+                    rawPasses = summaries.map { StoredPass(it.catnum, it.satName, raws[it.id] ?: it.toSatPassTime()) }
+                    val header = when {
+                        summaries.isNotEmpty() || merged.alwaysUp.isNotEmpty() ->
+                            PassHeader.MergedPredictions
+                        hours == 0 && minElevation > 0 && merged.anyBelowMinimum ->
+                            PassHeader.MergedNoPassReaches(minElevation, NO_PASS_SEARCH_HOURS)
+                        else -> PassHeader.MergedNoPasses(if (hours > 0) hours else NO_PASS_SEARCH_HOURS)
+                    }
+                    _state.update {
+                        it.copy(
+                            passes = summaries,
+                            alwaysUp = merged.alwaysUp,
+                            leftOutCount = merged.leftOutCount,
+                            staleSatellites = merged.staleSatellites,
+                            selectedPassId = selected,
+                            selectedAlwaysUpCatnum = keepAlwaysUp
+                                ?.takeIf { c -> selected == null && merged.alwaysUp.any { up -> up.catnum == c } },
+                            header = header,
+                        )
+                    }
+                    saveMergedPasses(hours)
                 }
-                _state.update {
-                    it.copy(
-                        passes = summaries,
-                        alwaysUp = merged.alwaysUp,
-                        leftOutCount = merged.leftOutCount,
-                        staleSatellites = merged.staleSatellites,
-                        selectedPassId = selected,
-                        selectedAlwaysUpCatnum = keepAlwaysUp
-                            ?.takeIf { c -> selected == null && merged.alwaysUp.any { up -> up.catnum == c } },
-                        header = header,
-                    )
-                }
-                saveMergedPasses(hours)
             } finally {
                 if (generation == calcGeneration) {
                     _state.update {
@@ -455,7 +469,7 @@ class AppViewModel(
         return MergedPassCalculator.staleNames(SatelliteChoice.forSearch(_tles.value, settings.mySatellites.value).tles, reference)
     }
 
-    private fun cancelAndClearResults(newMode: PassesMode? = null) {
+    private fun cancelAndClearResults(newMode: PassesMode? = null) = synchronized(resultLock) {
         calcJob?.cancel()
         ++calcGeneration
         rawPasses = emptyList()

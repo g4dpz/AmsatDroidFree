@@ -85,6 +85,8 @@ fun MapContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
     val track by produceState<List<GeoPoint>?>(null, satellite, trackSlot) {
         val s = satellite
         val t = tle
+        // With no satellite (My satellites with nothing selected) the old satellite's track must not stay drawn
+        if (s == null || t == null) value = null
         if (s != null && t != null) {
             value = withContext(Dispatchers.Default) {
                 val station = viewModel.newGroundStation() ?: return@withContext null
