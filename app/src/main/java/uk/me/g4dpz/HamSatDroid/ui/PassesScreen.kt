@@ -76,6 +76,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
@@ -518,18 +519,28 @@ private fun PassesControls(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Until a home location is set nothing can be calculated; say so at the top, with the way to fix it.
         if (!locationSet) LocationNotSetBanner(onSetUp = onOpenSetup)
-        // Mode switch (M1): One satellite (default, 2.4.0 behaviour) or My satellites (merged list).
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            SegmentedButton(
-                selected = state.mode == PassesMode.ONE,
-                onClick = { viewModel.setPassesMode(PassesMode.ONE) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            ) { Text(stringResource(R.string.passes_mode_one)) }
-            SegmentedButton(
-                selected = state.mode == PassesMode.MINE,
-                onClick = { viewModel.setPassesMode(PassesMode.MINE) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            ) { Text(stringResource(R.string.passes_mode_mine)) }
+        // Mode switch (M1): One satellite (default, 2.4.0 behaviour) or My satellites (merged list). In a narrow pane
+        // (the tablet's two-pane list, about 220 dp) the tick and the label did not fit and "My satellites" was cut
+        // off, so there the tick is left out and a label may wrap onto a second line.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < PassesPaneLayout.NARROW_MODE_SWITCH_BELOW_DP.dp
+            val label: @Composable (Int) -> Unit = { res ->
+                Text(stringResource(res), textAlign = TextAlign.Center, maxLines = if (narrow) 2 else 1)
+            }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = state.mode == PassesMode.ONE,
+                    onClick = { viewModel.setPassesMode(PassesMode.ONE) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = { if (!narrow) SegmentedButtonDefaults.Icon(state.mode == PassesMode.ONE) },
+                ) { label(R.string.passes_mode_one) }
+                SegmentedButton(
+                    selected = state.mode == PassesMode.MINE,
+                    onClick = { viewModel.setPassesMode(PassesMode.MINE) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = { if (!narrow) SegmentedButtonDefaults.Icon(state.mode == PassesMode.MINE) },
+                ) { label(R.string.passes_mode_mine) }
+            }
         }
         val rangeLabels = stringArrayResource(R.array.Times)
         val satellitePicker: @Composable (Modifier) -> Unit = { pickerModifier ->
