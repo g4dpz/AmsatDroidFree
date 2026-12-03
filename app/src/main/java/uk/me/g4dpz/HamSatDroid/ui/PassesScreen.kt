@@ -371,8 +371,8 @@ private fun PassesPane(
             }
         }
         // Only the active passes that reach the minimum elevation, plus the selected one; nothing is removed from state.
-        val visible by remember(minElevation, state.selectedPassId) {
-            derivedStateOf { PassFilter.visible(activePasses, minElevation, state.selectedPassId) }
+        val visible = remember(activePasses, minElevation, state.selectedPassId) {
+            PassFilter.visible(activePasses, minElevation, state.selectedPassId)
         }
         // The controls' height is measured, so pinned controls never leave the list too thin to scroll; they are the
         // same height in both arrangements, so switching does not change the measure. The banner is counted as before.
