@@ -4,6 +4,12 @@ What changed in each version of AmsatDroid, newest first. Each entry says what a
 
 The bullet points of the newest entry are also what goes into the Play Console release notes (500 characters per language, plain text, without the version heading or the `###` lines), so keep each release's bullets short, under about 450 characters, and in plain words.
 
+## [2.5.0] - 2026-12-03 (versionCode 2500)
+### Added
+- My satellites on the passes screen: the passes of all your chosen satellites in one list, in time order, each card naming its satellite. Geostationary satellites such as QO-100 show as Always up.
+- The widget can show the next pass across your satellites.
+### Fixed
+- After Calculate pass the list sometimes stayed empty until the screen was rotated.
 ## [2.4.0] - 2026-12-02 (versionCode 2400)
 ### Added
 - Pass cards are coloured: orange with a countdown from your alert lead time before AOS, green with a countdown to LOS while the satellite is up. Also on All satellites and in the Contact planner.
