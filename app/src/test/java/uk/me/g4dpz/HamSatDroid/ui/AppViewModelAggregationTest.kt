@@ -46,7 +46,7 @@ class AppViewModelAggregationTest {
     private val dispatcher = UnconfinedTestDispatcher()
     private val memory = MemoryStore()
     private val settings = SettingsRepository(memory)
-    private val now = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+    private var now = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
 
     private val handlers = ConcurrentHashMap<String, () -> DownloadResponse>()
     private val routingDownloader = KepsDownloader { url ->
@@ -178,6 +178,31 @@ class AppViewModelAggregationTest {
         handlers.clear()
         val offline = viewModel()
         assertEquals(10, offline.state.value.satellites.size)
+        assertEquals("AGGREGATED", offline.state.value.keps!!.source)
+    }
+
+    @Test
+    fun http304AfterAllElementsExpireClearsActiveSatellitesWithoutRestoringBundled() = runTest {
+        settings.enabledProviders.value = listOf(ProviderIds.AMSAT_GP)
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson, etag = "\"v1\"") }
+
+        val vm = viewModel()
+        assertEquals(5, vm.state.value.satellites.size)
+
+        // Advance 40 days so all 5 LEO satellites expire, and server answers HTTP 304 Not Modified.
+        now += 40L * 86_400_000L
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(304, "") }
+        vm.refreshAllKeps(userRequested = true)
+
+        assertTrue("Expired satellites must be cleared rather than retained or replaced by bundled", vm.state.value.satellites.isEmpty())
+        assertEquals("AGGREGATED", vm.state.value.keps!!.source)
+        assertFalse(vm.state.value.keps!!.isBundled)
+
+        // Subsequent offline launch in MANUAL mode also preserves empty exhausted state instead of loading bundled 2010 TLEs.
+        settings.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
+        handlers.clear()
+        val offline = viewModel()
+        assertTrue(offline.state.value.satellites.isEmpty())
         assertEquals("AGGREGATED", offline.state.value.keps!!.source)
     }
 }

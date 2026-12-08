@@ -173,7 +173,7 @@ class KepsRepositoryTest {
     // ---- the single file earlier versions used ----
 
     private fun elementsOf(count: Int): List<OrbitalElements> =
-        TleTextParser.parse(bundledTle).elements.take(count)
+        OmmJsonParser.parse(celestrakJson).elements.take(count)
 
     @Test
     fun anOldKepsFileIsMovedToItsSourcesOwnFile() {
@@ -579,6 +579,25 @@ class KepsRepositoryTest {
         val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
         assertTrue("Expected bundled fallback when all cached satellites decayed", loaded.isBundled)
         assertTrue(loaded.tles.none { it.catnum == 60209 })
+    }
+
+    @Test
+    fun loadSkipsExpiredLegacyCacheAndFallsBackToBundled() {
+        downloader.next = ok(amsatTle)
+        assertEquals(
+            RefreshResult.Updated(count = 3, skipped = 0, fetchedAtMillis = now),
+            repo(KepsSource.AMATEUR_AMSAT).refresh(KepsSource.AMATEUR_AMSAT),
+        )
+        assertEquals(3, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+
+        // 40 days later: LEO entries (AO-07, ISS) expired (>30d), GEO QO-100 (<90d) still active.
+        now += 40L * 24 * hour
+        assertEquals(listOf("QO-100"), repo(KepsSource.AMATEUR_AMSAT).load().tles.map { it.name })
+
+        // 100 days later: GEO QO-100 also expired (>90d) -> legacy cache skipped rather than returning expired elements.
+        now += 60L * 24 * hour
+        val loaded = repo(KepsSource.AMATEUR_AMSAT).load()
+        assertTrue("Expected bundled fallback when every legacy cached element expired", loaded.isBundled)
     }
 
     // ---- misc ----

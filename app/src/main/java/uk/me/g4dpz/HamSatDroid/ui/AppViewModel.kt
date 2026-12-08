@@ -765,9 +765,10 @@ class AppViewModel(
         }
 
         // Until the first successful download only the elements shipped with the app (or a pre-aggregation cache) are
-        // available, so fetch once when automatic updates are enabled.
+        // available, so fetch once when automatic updates are enabled (also retry if an existing aggregate has expired).
         if (aggregatedKeps != null) {
-            if (aggregatedKeps.loadCatalogue() == null && settings.kepsUpdateInterval.value.isAutomatic) {
+            val existing = aggregatedKeps.loadCatalogue()
+            if ((existing == null || existing.satellites.isEmpty()) && settings.kepsUpdateInterval.value.isAutomatic) {
                 refreshAggregatedNow(userRequested = false)
             }
         } else if (loaded.isBundled && settings.autoKepsRefresh.value) {
@@ -789,11 +790,9 @@ class AppViewModel(
             val tles = catalogue.satellites.mapNotNull { sat ->
                 runCatching { TLE.fromElements(sat.elements) }.getOrNull()
             }
-            if (tles.isNotEmpty()) {
-                kepsModified = aggregatedKeps.lastModifiedMillis()
-                applyAggregated(catalogue, tles, preferred)
-                return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
-            }
+            kepsModified = aggregatedKeps.lastModifiedMillis()
+            applyAggregated(catalogue, tles, preferred)
+            return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
         }
         val loaded = keps.load()
         kepsModified = currentKepsModified()
@@ -823,10 +822,15 @@ class AppViewModel(
         val lastFailure = aggregatedKeps?.let(::latestProviderFailure)
         _state.update {
             it.copy(
-                staleSatellites = stale,
+                staleSatellites = if (items.isEmpty()) emptyList() else stale,
                 loading = false,
                 satellites = items,
                 selectedCatnum = selected,
+                passes = if (items.isEmpty()) emptyList() else it.passes,
+                alwaysUp = if (items.isEmpty()) emptyList() else it.alwaysUp,
+                header = if (items.isEmpty()) null else it.header,
+                selectedPassId = if (items.isEmpty()) null else it.selectedPassId,
+                selectedAlwaysUpCatnum = if (items.isEmpty()) null else it.selectedAlwaysUpCatnum,
                 keps = KepsInfo(
                     source = SOURCE_AGGREGATED,
                     fetchedAtMillis = catalogue.aggregatedAtMillis,

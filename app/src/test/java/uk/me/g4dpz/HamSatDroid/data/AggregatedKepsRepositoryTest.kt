@@ -276,7 +276,7 @@ class AggregatedKepsRepositoryTest {
     }
 
     @Test
-    fun loadCatalogueReturnsNullWhenEveryCachedSatelliteHasDecayed() {
+    fun loadCatalogueReturnsEmptyCatalogueWhenEveryCachedSatelliteHasDecayed() {
         now = Instant.parse("2026-11-29T19:00:00Z").toEpochMilli()
         val onlyMo122 = """
             MO-122
@@ -289,7 +289,30 @@ class AggregatedKepsRepositoryTest {
         assertEquals(1, repo().loadCatalogue()!!.satellites.size)
 
         now += 10L * 86_400_000L
-        assertNull("All-decayed aggregate must return null rather than restoring known-deorbited satellites", repo().loadCatalogue())
+        val exhausted = repo().loadCatalogue()!!
+        assertTrue("All-decayed aggregate must return empty catalogue rather than null or decayed entries", exhausted.satellites.isEmpty())
+        assertEquals(0, exhausted.stats.totalUnique)
+        assertTrue(repo().loadTles()!!.isEmpty())
+    }
+
+    @Test
+    fun http304AfterAllCachedElementsExpirePublishesEmptyCatalogue() {
+        config = config.copy(enabledProviderIds = listOf(ProviderIds.AMSAT_GP))
+        downloader.handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { _, _ ->
+            DownloadResponse(200, amsatJson, etag = "\"amsat-1\"")
+        }
+        val initial = repo().refresh() as MultiProviderRefreshResult.Completed
+        assertEquals(5, initial.catalogue.satellites.size)
+
+        // Advance 40 days so all 5 LEO satellites expire (>30d), and server answers HTTP 304 Not Modified.
+        now += 40L * 86_400_000L
+        downloader.handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { _, _ -> DownloadResponse(304, "") }
+        val refreshed = repo().refresh()
+        assertTrue("Expected Completed with empty pruned catalogue on 304, got $refreshed", refreshed is MultiProviderRefreshResult.Completed)
+        val completed = refreshed as MultiProviderRefreshResult.Completed
+        assertTrue(completed.catalogue.satellites.isEmpty())
+        assertEquals(0, completed.catalogue.stats.totalUnique)
+        assertTrue(repo().loadCatalogue()!!.satellites.isEmpty())
     }
 
     @Test

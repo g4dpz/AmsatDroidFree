@@ -77,19 +77,20 @@ class AggregatedKepsRepository(
 
     /**
      * Loads the persisted aggregated catalogue without network access (FR-027, FR-029).
-     * Drops entries that have obviously deorbited since last aggregation, returning null if every cached entry has
-     * decayed so callers fall back rather than showing known-deorbited satellites.
+     *
+     * Returns `null` only when no aggregate catalogue has been stored yet (or the file is corrupt). If an aggregate
+     * exists on disk but every entry has decayed or expired (`> 30d` LEO / `> 90d` MEO/HEO/GEO), returns an empty
+     * [AggregatedCatalogue] rather than `null` so callers preserve the empty state instead of falling back to expired
+     * legacy or bundled elements.
      */
     fun loadCatalogue(): AggregatedCatalogue? {
         val text = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE) ?: return null
         val stored = AggregatedKepsStore.decodeAggregate(text) ?: return null
-        if (stored.satellites.isEmpty()) return null
         val now = clock()
         val active = stored.satellites.filterNot {
             OrbitalDecay.isObviouslyDeorbited(it.elements, now) || OrbitalElementValidator.isExpired(it.elements, now)
         }
-        if (active.isEmpty()) return null
-        return if (active.size == stored.satellites.size) {
+        return if (active.size == stored.satellites.size && stored.satellites.isNotEmpty()) {
             stored
         } else {
             stored.copy(
@@ -103,17 +104,19 @@ class AggregatedKepsRepository(
         }
     }
 
-    /** Convenience helper returning ready-to-propagate [TLE]s from [loadCatalogue], or null if none is stored. */
+    /**
+     * Convenience helper returning ready-to-propagate [TLE]s from [loadCatalogue], or `null` only when no aggregate
+     * catalogue is stored. An exhausted aggregate returns an empty list rather than `null`.
+     */
     fun loadTles(): List<TLE>? {
         val catalogue = loadCatalogue() ?: return null
-        val tles = catalogue.satellites.mapNotNull { sat ->
+        return catalogue.satellites.mapNotNull { sat ->
             try {
                 TLE.fromElements(sat.elements)
             } catch (e: IllegalArgumentException) {
                 null
             }
         }
-        return tles.takeIf { it.isNotEmpty() }
     }
 
     /** Timestamp of the persisted aggregate catalogue file, or null if none exists yet. */
@@ -400,13 +403,6 @@ class AggregatedKepsRepository(
             staleAfterDays = cfg.staleAfterDays,
             preferredNameLookup = preferredNameLookup,
         )
-
-        if (aggregated.satellites.isEmpty()) {
-            return@synchronized MultiProviderRefreshResult.AllFailed(
-                providerResults = summaries,
-                retainedCatalogue = previousAggregate,
-            )
-        }
 
         val writeError = writeAggregate(aggregated)
         if (writeError != null) {
