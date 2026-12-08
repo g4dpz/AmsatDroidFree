@@ -796,6 +796,10 @@ class AppViewModel(
 
     private fun applyAggregated(catalogue: AggregatedCatalogue, tles: List<TLE>, preferred: Int?) {
         viewModelScope.launch { onDataChanged() }
+        // Keep the first record per catnum (matching firstOrNull semantics) for O(1) lookups.
+        val index = LinkedHashMap<Int, TLE>(tles.size)
+        for (tle in tles) index.putIfAbsent(tle.catnum, tle)
+        tlesByCatnum = index
         _tles.value = tles
         val items = catalogue.satellites
             .map { sat ->
