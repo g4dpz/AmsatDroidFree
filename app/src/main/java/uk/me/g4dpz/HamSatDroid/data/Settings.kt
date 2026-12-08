@@ -6,9 +6,20 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uk.me.g4dpz.HamSatDroid.aim.PointingAxis
+import uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy
 import uk.me.g4dpz.HamSatDroid.domain.CatnumList
 import uk.me.g4dpz.HamSatDroid.domain.PassesMode
 import uk.me.g4dpz.HamSatDroid.night.ThemeMode
+
+/** How often automatic background orbital element updates run (FR-033). */
+enum class KepsUpdateInterval(val hours: Long, val flexHours: Long) {
+    EVERY_6_HOURS(6L, 1L),
+    EVERY_12_HOURS(12L, 2L),
+    EVERY_24_HOURS(24L, 6L),
+    MANUAL(0L, 0L);
+
+    val isAutomatic: Boolean get() = hours > 0L
+}
 
 /** The few operations settings need from a key-value store, so they can be tested without Android. */
 interface KeyValueStore {
@@ -89,6 +100,70 @@ class SettingsRepository(private val store: KeyValueStore) {
         store.putString(KEPS_SOURCE, it.key)
     }
     val autoKepsRefresh = Setting(store.getBoolean(AUTO_KEPS_REFRESH, true)) { store.putBoolean(AUTO_KEPS_REFRESH, it) }
+
+    /**
+     * Automatic keps update interval (FR-033). Migrates smoothly from the legacy boolean [autoKepsRefresh]:
+     * when unset, `autoKepsRefresh == true` maps to [KepsUpdateInterval.EVERY_24_HOURS] and `false` maps to
+     * [KepsUpdateInterval.MANUAL].
+     */
+    val kepsUpdateInterval: Setting<KepsUpdateInterval> = Setting(
+        run {
+            val raw = store.getString(KEPS_UPDATE_INTERVAL, ABSENT)
+            if (raw == ABSENT) {
+                if (store.getBoolean(AUTO_KEPS_REFRESH, true)) KepsUpdateInterval.EVERY_24_HOURS
+                else KepsUpdateInterval.MANUAL
+            } else {
+                enumOrDefault(raw, KepsUpdateInterval.EVERY_24_HOURS)
+            }
+        }
+    ) { interval ->
+        store.putString(KEPS_UPDATE_INTERVAL, interval.name)
+        // Keep legacy boolean in sync for any code still checking autoKepsRefresh
+        if (autoKepsRefresh.value != interval.isAutomatic) {
+            autoKepsRefresh.value = interval.isAutomatic
+        }
+    }
+
+    /** Enabled orbital element providers (at least one provider must always remain enabled — Section 12.1). */
+    val enabledProviders: Setting<List<String>> = Setting(
+        parseProviderList(store.getString(ENABLED_PROVIDERS, ABSENT), DEFAULT_PROVIDERS)
+    ) { list ->
+        val cleaned = list.filter { it in KNOWN_PROVIDERS }.distinct()
+        require(cleaned.isNotEmpty()) { "At least one orbital data provider must remain enabled" }
+        store.putString(ENABLED_PROVIDERS, cleaned.joinToString(","))
+    }
+
+    /** Ordered provider priority used for Strategy B and for tie-breaking Strategy A. */
+    val providerPriority: Setting<List<String>> = Setting(
+        normalizePriority(parseProviderList(store.getString(PROVIDER_PRIORITY, ABSENT), DEFAULT_PROVIDERS))
+    ) { list ->
+        val normalized = normalizePriority(list)
+        store.putString(PROVIDER_PRIORITY, normalized.joinToString(","))
+    }
+
+    /** Multi-source aggregation strategy (Section 12.2). */
+    val aggregationStrategy: Setting<AggregationStrategy> = Setting(
+        enumOrDefault(store.getString(AGGREGATION_STRATEGY, AggregationStrategy.NEWEST_EPOCH.name), AggregationStrategy.NEWEST_EPOCH)
+    ) { store.putString(AGGREGATION_STRATEGY, it.name) }
+
+    /** Configurable AMSAT JSON GP endpoint (accommodating migration from the beta server — Section 3.1). */
+    val amsatGpEndpoint: Setting<String> = Setting(
+        store.getString(AMSAT_GP_ENDPOINT, DefaultProviders.DEFAULT_AMSAT_GP_URL)
+            .trim()
+            .takeIf { it.startsWith("https://") }
+            ?: DefaultProviders.DEFAULT_AMSAT_GP_URL
+    ) { url ->
+        val trimmed = url.trim()
+        require(trimmed.startsWith("https://")) { "AMSAT GP endpoint must use https:// ($url)" }
+        store.putString(AMSAT_GP_ENDPOINT, trimmed)
+    }
+
+    /** Current multi-provider aggregation configuration snapshot. */
+    fun aggregationConfig(): AggregationConfig = AggregationConfig(
+        enabledProviderIds = enabledProviders.value,
+        providerPriority = providerPriority.value,
+        strategy = aggregationStrategy.value,
+    )
 
     // ---- pass calculation ----
     /** Whether the passes screen calculates for one satellite or all the user's chosen satellites together. */
@@ -216,6 +291,17 @@ class SettingsRepository(private val store: KeyValueStore) {
     private inline fun <reified E : Enum<E>> enumOrDefault(name: String, default: E): E =
         enumValues<E>().firstOrNull { it.name == name } ?: default
 
+    private fun parseProviderList(raw: String, fallback: List<String>): List<String> {
+        if (raw == ABSENT) return fallback
+        val parsed = raw.split(',').map { it.trim() }.filter { it in KNOWN_PROVIDERS }.distinct()
+        return parsed.ifEmpty { fallback }
+    }
+
+    private fun normalizePriority(list: List<String>): List<String> {
+        val valid = list.filter { it in KNOWN_PROVIDERS }.distinct()
+        return valid + DEFAULT_PROVIDERS.filterNot { it in valid }
+    }
+
     companion object {
         const val HOME_LAT = "homeLat"
         const val HOME_LON = "homeLon"
@@ -225,6 +311,13 @@ class SettingsRepository(private val store: KeyValueStore) {
 
         const val KEPS_SOURCE = "kepsSource"
         const val AUTO_KEPS_REFRESH = "autoKepsRefresh"
+        const val KEPS_UPDATE_INTERVAL = "kepsUpdateInterval"
+        const val ENABLED_PROVIDERS = "kepsEnabledProviders"
+        const val PROVIDER_PRIORITY = "kepsProviderPriority"
+        const val AGGREGATION_STRATEGY = "kepsAggregationStrategy"
+        const val AMSAT_GP_ENDPOINT = "kepsAmsatGpEndpoint"
+        val DEFAULT_PROVIDERS = listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP)
+        val KNOWN_PROVIDERS = DEFAULT_PROVIDERS.toSet()
         const val SELECTED_CATNUM = "selectedCatnum"
         const val PASSES_MODE = "passesMode"
         const val CALC_HOURS_AHEAD = "calcHoursAhead"

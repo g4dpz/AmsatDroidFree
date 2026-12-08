@@ -66,6 +66,9 @@ class TransponderDatabase private constructor(
     /** The modes for the satellite with this NORAD id (its catalogue number), or an empty list if it is not listed. */
     fun modesForNoradId(noradId: Int): List<TransponderMode> = byNorad[noradId]?.modes ?: emptyList()
 
+    /** The OscarWatch preferred display name for this NORAD id, or null if not listed. */
+    fun nameForNoradId(noradId: Int): String? = byNorad[noradId]?.name?.trim()?.takeIf { it.isNotEmpty() }
+
     val isEmpty: Boolean get() = satellites.isEmpty()
 
     companion object {

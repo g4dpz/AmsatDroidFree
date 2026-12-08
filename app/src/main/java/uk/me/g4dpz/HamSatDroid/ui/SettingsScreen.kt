@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,14 +35,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.me.g4dpz.HamSatDroid.R
-import uk.me.g4dpz.HamSatDroid.data.KepsSource
+import uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
+import uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy
 import uk.me.g4dpz.HamSatDroid.location.LocationFetcher
 import uk.me.g4dpz.HamSatDroid.aim.PointingAxis
 import uk.me.g4dpz.HamSatDroid.night.ThemeMode
@@ -67,8 +73,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
-    val autoRefresh by settings.autoKepsRefresh.state.collectAsStateWithLifecycle()
-    val kepsSource by settings.kepsSource.state.collectAsStateWithLifecycle()
+    val updateInterval by settings.kepsUpdateInterval.state.collectAsStateWithLifecycle()
+    val enabledProviders by settings.enabledProviders.state.collectAsStateWithLifecycle()
+    val providerPriority by settings.providerPriority.state.collectAsStateWithLifecycle()
+    val aggregationStrategy by settings.aggregationStrategy.state.collectAsStateWithLifecycle()
     val keepScreenOn by settings.keepScreenOn.state.collectAsStateWithLifecycle()
     val alertLead by settings.alertLeadMinutes.state.collectAsStateWithLifecycle()
     val spokenAlerts by settings.spokenAlerts.state.collectAsStateWithLifecycle()
@@ -110,19 +118,84 @@ fun SettingsScreen(
 
             HorizontalDivider()
             SectionTitle(R.string.settings_section_keps)
-            SwitchRow(
-                label = stringResource(R.string.settings_auto_refresh),
-                checked = autoRefresh,
-                onCheckedChange = { settings.autoKepsRefresh.value = it },
-            )
             DropdownField(
-                label = stringResource(R.string.settings_keps_source),
-                options = KepsSource.entries,
-                selected = kepsSource,
+                label = stringResource(R.string.settings_update_interval),
+                options = KepsUpdateInterval.entries,
+                selected = updateInterval,
                 optionLabel = { stringResource(it.labelRes) },
-                onSelected = { settings.kepsSource.value = it },
+                onSelected = { settings.kepsUpdateInterval.value = it },
                 modifier = Modifier.fillMaxWidth(),
             )
+            Text(stringResource(R.string.settings_keps_sources), style = MaterialTheme.typography.labelLarge)
+            val minSourcesMessage = stringResource(R.string.settings_keps_sources_minimum)
+            for (providerId in SettingsRepository.DEFAULT_PROVIDERS) {
+                val checked = providerId in enabledProviders
+                val label = providerLabelRes(providerId)?.let { stringResource(it) } ?: providerId
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { nowChecked ->
+                            if (nowChecked) {
+                                settings.enabledProviders.value = (enabledProviders + providerId).distinct()
+                            } else if (enabledProviders.size > 1) {
+                                settings.enabledProviders.value = enabledProviders - providerId
+                            } else {
+                                message = minSourcesMessage
+                            }
+                        },
+                    )
+                    Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                }
+            }
+            DropdownField(
+                label = stringResource(R.string.settings_aggregation_strategy),
+                options = AggregationStrategy.entries,
+                selected = aggregationStrategy,
+                optionLabel = { stringResource(it.labelRes) },
+                onSelected = { settings.aggregationStrategy.value = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (aggregationStrategy == AggregationStrategy.PROVIDER_PRIORITY) {
+                Text(stringResource(R.string.settings_provider_priority), style = MaterialTheme.typography.labelLarge)
+                providerPriority.forEachIndexed { index, providerId ->
+                    val label = providerLabelRes(providerId)?.let { stringResource(it) } ?: providerId
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("${index + 1}. $label", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        IconButton(
+                            enabled = index > 0,
+                            onClick = {
+                                val updated = providerPriority.toMutableList()
+                                val tmp = updated[index - 1]
+                                updated[index - 1] = updated[index]
+                                updated[index] = tmp
+                                settings.providerPriority.value = updated
+                            },
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.settings_priority_move_up))
+                        }
+                        IconButton(
+                            enabled = index < providerPriority.lastIndex,
+                            onClick = {
+                                val updated = providerPriority.toMutableList()
+                                val tmp = updated[index + 1]
+                                updated[index + 1] = updated[index]
+                                updated[index] = tmp
+                                settings.providerPriority.value = updated
+                            },
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.settings_priority_move_down))
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider()
             Text(
