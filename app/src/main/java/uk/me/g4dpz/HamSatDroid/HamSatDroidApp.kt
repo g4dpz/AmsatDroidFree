@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import uk.me.g4dpz.HamSatDroid.alert.AlertNotifier
+import uk.me.g4dpz.HamSatDroid.alert.PassAlertScheduler
 import uk.me.g4dpz.HamSatDroid.alert.PassAlertStore
 import uk.me.g4dpz.HamSatDroid.data.FileStore
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
@@ -69,5 +70,10 @@ open class HamSatDroidApp : Application() {
      */
     fun reloadTransponderDatabase() {
         _transponderDatabase.value = createTransponderDatabaseRepository(this).load().database
+    }
+
+    /** Reschedules all pass alerts off the main thread (survives leaving the Settings screen). */
+    fun rescheduleAlerts() {
+        scope.launch { PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll() }
     }
 }

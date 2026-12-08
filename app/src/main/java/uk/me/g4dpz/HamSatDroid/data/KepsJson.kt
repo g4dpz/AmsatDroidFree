@@ -39,6 +39,119 @@ object KepsJson {
             .toString()
     }
 
+    /**
+     * Reads only `fetchedAtMillis` from a stored keps file (checking `schema == 1`), skipping the `elements` array
+     * entirely so a "too soon" check does not decode or validate hundreds of satellites. Returns null if the file is
+     * corrupt, uses another schema, or has a non-positive timestamp.
+     */
+    fun decodeFetchedAtMillis(text: String): Long? {
+        var i = skipWhitespace(text, 0)
+        if (i >= text.length || text[i] != '{') return null
+        i++
+        var schema: Int? = null
+        var fetchedAt: Long? = null
+        while (i < text.length) {
+            i = skipWhitespace(text, i)
+            if (i >= text.length) return null
+            if (text[i] == '}') break
+            if (text[i] != '"') return null
+            val keyEnd = findStringEnd(text, i)
+            if (keyEnd < 0) return null
+            val key = text.substring(i + 1, keyEnd)
+            i = skipWhitespace(text, keyEnd + 1)
+            if (i >= text.length || text[i] != ':') return null
+            i = skipWhitespace(text, i + 1)
+            if (i >= text.length) return null
+
+            when (key) {
+                "schema" -> {
+                    val end = findPrimitiveEnd(text, i)
+                    schema = text.substring(i, end).toIntOrNull() ?: return null
+                    if (schema != SCHEMA) return null
+                    i = end
+                }
+                "fetchedAtMillis" -> {
+                    val end = findPrimitiveEnd(text, i)
+                    fetchedAt = text.substring(i, end).toLongOrNull() ?: return null
+                    i = end
+                }
+                else -> {
+                    i = skipValue(text, i)
+                    if (i < 0) return null
+                }
+            }
+            if (schema == SCHEMA && fetchedAt != null) return fetchedAt.takeIf { it > 0 }
+            i = skipWhitespace(text, i)
+            if (i >= text.length) return null
+            when (text[i]) {
+                ',' -> i++
+                '}' -> break
+                else -> return null
+            }
+        }
+        return if (schema == SCHEMA) fetchedAt?.takeIf { it > 0 } else null
+    }
+
+    private fun skipWhitespace(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length && s[i] <= ' ') i++
+        return i
+    }
+
+    private fun findStringEnd(s: String, quoteStart: Int): Int {
+        var i = quoteStart + 1
+        while (i < s.length) {
+            when (s[i]) {
+                '\\' -> i += 2
+                '"' -> return i
+                else -> i++
+            }
+        }
+        return -1
+    }
+
+    private fun findPrimitiveEnd(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length) {
+            val c = s[i]
+            if (c == ',' || c == '}' || c == ']' || c <= ' ') break
+            i++
+        }
+        return i
+    }
+
+    private fun skipValue(s: String, start: Int): Int {
+        if (start >= s.length) return -1
+        return when (s[start]) {
+            '"' -> {
+                val end = findStringEnd(s, start)
+                if (end < 0) -1 else end + 1
+            }
+            '{', '[' -> {
+                var depth = 0
+                var i = start
+                while (i < s.length) {
+                    when (s[i]) {
+                        '"' -> {
+                            val end = findStringEnd(s, i)
+                            if (end < 0) return -1
+                            i = end + 1
+                        }
+                        '{', '[' -> { depth++; i++ }
+                        '}', ']' -> {
+                            depth--
+                            i++
+                            if (depth == 0) return i
+                        }
+                        else -> i++
+                    }
+                }
+                -1
+            }
+            else -> findPrimitiveEnd(s, start)
+        }
+    }
+
     /** Returns null if the text is not a valid `keps.json` of the current schema. Individual bad records are dropped. */
     fun decode(text: String): StoredKeps? = try {
         val root = JSONObject(text)

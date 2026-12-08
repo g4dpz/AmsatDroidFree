@@ -7,7 +7,6 @@ import android.annotation.SuppressLint
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
-import uk.me.g4dpz.HamSatDroid.alert.PassAlertScheduler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -196,8 +195,7 @@ fun AppNavHost(
             SettingsScreen(
                 settings, locationFetcher, hasLightSensor,
                 onLeadTimeChanged = {
-                    val app = context.applicationContext as HamSatDroidApp
-                    PassAlertScheduler(context, app.passAlertStore, app.settings).rescheduleAll()
+                    (context.applicationContext as HamSatDroidApp).rescheduleAlerts()
                 },
                 onChooseSatellites = { navController.navigate(Routes.CHOOSE_SATELLITES) },
                 onBack = { navController.popBackStack() },

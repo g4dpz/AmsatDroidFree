@@ -133,4 +133,22 @@ class PassAlertStoreTest {
         files.writeTextAtomic("alerts.json", "{ not valid")
         assertTrue(PassAlertStore(files).all().isEmpty())
     }
+
+    @Test
+    fun `cached reads stay consistent after writes and external file updates`() {
+        val dir = File(tmp.root, "data")
+        val files = FileStore(dir)
+        val s = PassAlertStore(files)
+        val a = alert(catnum = 1)
+        val b = alert(catnum = 2)
+        assertTrue(s.all().isEmpty())
+        s.add(a)
+        assertEquals(listOf(a), s.all())
+        assertEquals(listOf(a), s.all()) // served from cache
+
+        // External write with a newer mtime invalidates the cache
+        files.writeTextAtomic("alerts.json", s.encode(listOf(a, b)))
+        File(dir, "alerts.json").setLastModified(System.currentTimeMillis() + 5_000L)
+        assertEquals(listOf(a, b), s.all())
+    }
 }

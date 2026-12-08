@@ -22,7 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.alert.AlertNotifier
@@ -43,13 +46,19 @@ class AlertController internal constructor(
     private val context: Context,
     private val snackbar: SnackbarHostState,
     private val scope: kotlinx.coroutines.CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val app = context.applicationContext as HamSatDroidApp
     private val store = app.passAlertStore
     private val scheduler = PassAlertScheduler(context, store, app.settings)
 
-    var alerts by mutableStateOf(store.all())
+    var alerts by mutableStateOf<List<PassAlert>>(emptyList())
         private set
+
+    init {
+        // Load stored alerts off the main thread rather than blocking initial composition on disk I/O.
+        scope.launch { alerts = withContext(ioDispatcher) { store.all() } }
+    }
 
     /** A pass waiting for the notification permission answer; set an alert for it once granted. */
     internal var pendingAfterPermission: PassAlert? = null
@@ -63,8 +72,8 @@ class AlertController internal constructor(
 
     fun hasAlert(pass: PassSummary): Boolean = alerts.any { it.isSamePass(pass) }
 
-    private fun refresh() {
-        alerts = store.all()
+    private suspend fun refresh() {
+        alerts = withContext(ioDispatcher) { store.all() }
     }
 
     private fun message(resId: Int, arg: String) {
@@ -73,8 +82,9 @@ class AlertController internal constructor(
 
     /** Called by the UI when the notification permission is granted. */
     internal fun onNotificationsGranted() {
-        pendingAfterPermission?.let { set(it) }
+        val pending = pendingAfterPermission
         pendingAfterPermission = null
+        if (pending != null) scope.launch { set(pending) }
     }
 
     internal fun onNotificationsDenied() {
@@ -84,33 +94,37 @@ class AlertController internal constructor(
 
     /** Toggles the alert for [pass], asking for the notification permission first if it is needed. */
     fun toggle(pass: PassSummary) {
-        val alert = PassAlert.from(pass)
-        // Clear the alerts as stored: their notifications and alarms are registered under the stored ids, which may
-        // differ from this prediction's id by a few seconds of AOS. There can be more than one for the pass on a
-        // device that set it from both screens before passes were matched by overlap.
-        val existing = store.findAll(alert.catnum, alert.aosMillis, alert.losMillis)
-        if (existing.isNotEmpty()) {
-            clear(existing)
-            return
+        scope.launch {
+            val alert = PassAlert.from(pass)
+            // Clear the alerts as stored: their notifications and alarms are registered under the stored ids, which may
+            // differ from this prediction's id by a few seconds of AOS. There can be more than one for the pass on a
+            // device that set it from both screens before passes were matched by overlap.
+            val existing = withContext(ioDispatcher) {
+                store.findAll(alert.catnum, alert.aosMillis, alert.losMillis)
+            }
+            if (existing.isNotEmpty()) {
+                clear(existing)
+                return@launch
+            }
+            if (alert.hasEnded(System.currentTimeMillis())) {
+                snackbar.showSnackbar(context.getString(R.string.alert_pass_over))
+                return@launch
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingAfterPermission = alert
+                permissionLauncher?.invoke()
+                return@launch
+            }
+            set(alert)
         }
-        if (alert.hasEnded(System.currentTimeMillis())) {
-            scope.launch { snackbar.showSnackbar(context.getString(R.string.alert_pass_over)) }
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingAfterPermission = alert
-            permissionLauncher?.invoke()
-            return
-        }
-        set(alert)
     }
 
-    private fun set(alert: PassAlert) {
+    private suspend fun set(alert: PassAlert) {
         val replaced = try {
-            store.add(alert)
+            withContext(ioDispatcher) { store.add(alert) }
         } catch (e: IOException) {
             // Not stored, so not scheduled either: the receiver would find nothing when the alarm fired.
             message(R.string.alert_save_failed, e.message ?: e.javaClass.simpleName)
@@ -118,9 +132,10 @@ class AlertController internal constructor(
         }
         // An alert for the same pass under another id (set while the permission dialog was up, say) is replaced;
         // its alarms and notification would otherwise fire alongside the new ones.
+        val notifier = AlertNotifier(context)
         for (old in replaced) {
             scheduler.cancel(old)
-            AlertNotifier(context).show(old, stage = null)
+            notifier.show(old, stage = null)
         }
         scheduler.schedule(alert)
         refresh()
@@ -128,9 +143,9 @@ class AlertController internal constructor(
         maybeOfferExactAlarms()
     }
 
-    private fun clear(existing: List<PassAlert>) {
+    private suspend fun clear(existing: List<PassAlert>) {
         val removed = try {
-            store.removeAll(existing.map { it.id }.toSet())
+            withContext(ioDispatcher) { store.removeAll(existing.map { it.id }.toSet()) }
             true
         } catch (e: IOException) {
             // Still in the file, so the bell stays; their alarms and notifications go regardless, and the next
@@ -149,8 +164,10 @@ class AlertController internal constructor(
 
     /** Reschedule everything after the lead time changes. */
     fun rescheduleAll() {
-        scheduler.rescheduleAll()
-        refresh()
+        scope.launch {
+            withContext(ioDispatcher) { scheduler.rescheduleAll() }
+            refresh()
+        }
     }
 
     private fun maybeOfferExactAlarms() {

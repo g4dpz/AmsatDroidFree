@@ -136,7 +136,7 @@ class KepsRepository(
 
     /** When the stored copy of [source] was downloaded, or null if it has none. */
     private fun storedFetchedAt(source: KepsSource): Long? =
-        files.readTextOrNull(fileName(source))?.let(KepsJson::decode)?.fetchedAtMillis?.takeIf { it > 0 }
+        files.readTextOrNull(fileName(source))?.let(KepsJson::decodeFetchedAtMillis)
 
     fun status(): KepsStatus = files.readTextOrNull(STATUS_FILE)?.let(::decodeStatus) ?: KepsStatus()
 
@@ -216,13 +216,7 @@ class KepsRepository(
     }
 
     private fun toTles(elements: List<OrbitalElements>): List<TLE> =
-        elements.mapNotNull { e ->
-            try {
-                TLE.fromElements(e)
-            } catch (ex: IllegalArgumentException) {
-                null
-            }
-        }
+        elements.map { TLE.fromValidatedElements(it) }
 
     private fun writeStatus(status: KepsStatus) {
         try {
