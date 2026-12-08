@@ -6,7 +6,9 @@ import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
 import uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval
 import uk.me.g4dpz.HamSatDroid.data.ProviderIds
+import uk.me.g4dpz.HamSatDroid.data.ProviderStatus
 import uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy
+import uk.me.g4dpz.HamSatDroid.domain.SelectionReason
 
 /** The text shown for each keps source. */
 @get:StringRes
@@ -44,3 +46,24 @@ fun providerLabelRes(providerId: String): Int? = when (providerId) {
     ProviderIds.AMSAT_GP -> R.string.provider_amsat_gp
     else -> null
 }
+
+@get:StringRes
+val ProviderStatus.labelRes: Int
+    get() = when (this) {
+        ProviderStatus.NEVER -> R.string.diag_status_never
+        ProviderStatus.OK -> R.string.diag_status_ok
+        ProviderStatus.NOT_MODIFIED -> R.string.diag_status_not_modified
+        ProviderStatus.FAILED -> R.string.diag_status_failed
+    }
+
+@get:StringRes
+val SelectionReason.labelRes: Int
+    get() = when (this) {
+        SelectionReason.ONLY_PROVIDER -> R.string.diag_reason_only_provider
+        SelectionReason.NEWEST_EPOCH -> R.string.diag_reason_newest_epoch
+        SelectionReason.PRIORITY_TIE_BREAK -> R.string.diag_reason_priority_tie
+        SelectionReason.PREFERRED_PROVIDER -> R.string.diag_reason_preferred
+        SelectionReason.STALE_FALLBACK -> R.string.diag_reason_stale_fallback
+        SelectionReason.EPOCH_REGRESSION_RETAINED -> R.string.diag_reason_regression_retained
+        SelectionReason.WITHDRAWAL_GRACE -> R.string.diag_reason_withdrawal_grace
+    }

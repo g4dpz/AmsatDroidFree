@@ -68,6 +68,7 @@ fun SettingsScreen(
     hasLightSensor: Boolean,
     onLeadTimeChanged: () -> Unit,
     onChooseSatellites: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -195,6 +196,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+            OutlinedButton(onClick = onOpenDiagnostics) {
+                Text(stringResource(R.string.settings_open_diagnostics))
             }
 
             HorizontalDivider()
