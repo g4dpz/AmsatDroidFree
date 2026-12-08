@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uk.me.g4dpz.HamSatDroid.alert.AlertNotifier
 import uk.me.g4dpz.HamSatDroid.alert.PassAlertScheduler
 import uk.me.g4dpz.HamSatDroid.alert.PassAlertStore
@@ -31,6 +33,9 @@ open class HamSatDroidApp : Application() {
 
     /** The pass alerts the user has set. Shared so the UI and the broadcast receivers see the same list. */
     val passAlertStore: PassAlertStore by lazy { PassAlertStore(FileStore(filesDir)) }
+
+    /** Serialises alert store mutations with their alarm and notification side effects across screens and settings. */
+    val alertMutex: Mutex = Mutex()
 
     private val _transponderDatabase = MutableStateFlow(TransponderDatabase.EMPTY)
 
@@ -74,6 +79,10 @@ open class HamSatDroidApp : Application() {
 
     /** Reschedules all pass alerts off the main thread (survives leaving the Settings screen). */
     fun rescheduleAlerts() {
-        scope.launch { PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll() }
+        scope.launch {
+            alertMutex.withLock {
+                PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll()
+            }
+        }
     }
 }

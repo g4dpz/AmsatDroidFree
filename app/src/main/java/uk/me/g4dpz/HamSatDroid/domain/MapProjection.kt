@@ -146,7 +146,9 @@ object MapProjection {
         val expected = ((end - fromMillis + stepMs - 1) / stepMs).toInt()
         val scratch = SatPos()
         val out = ArrayList<TimedGeoPoint>(expected)
-        if (existing.isNotEmpty() && existing.last().timeMillis >= fromMillis) {
+        // Only reuse cached samples when the requested start sits inside [existing.first, existing.last]: a backward
+        // wall-clock jump (fromMillis < existing.first) must recalculate from fromMillis so leading samples aren't lost.
+        if (existing.isNotEmpty() && existing.first().timeMillis <= fromMillis && existing.last().timeMillis >= fromMillis) {
             for (sample in existing) {
                 if (sample.timeMillis in fromMillis until end) out.add(sample)
             }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -131,13 +130,14 @@ class ContactPlannerViewModel(
 
     init {
         viewModelScope.launch {
-            // drop(1): lastKey and _state are already initialised from the current values of all flows.
+            // Keep initial emissions so an async update (e.g. TLEs finishing load) between lastKey capture and
+            // collection start is never dropped; onInputsChanged() compares keys to skip unchanged inputs.
             merge<Any?>(
-                tles.drop(1), selectedCatnum.drop(1), settings.homeLat.state.drop(1), settings.homeLon.state.drop(1),
-                settings.homeLocator.state.drop(1), settings.plannerStations.state.drop(1),
-                settings.plannerStationId.state.drop(1), settings.plannerMinElevation.state.drop(1),
-                settings.plannerHours.state.drop(1), settings.plannerAllSatellites.state.drop(1),
-                settings.mySatellites.state.drop(1),
+                tles, selectedCatnum, settings.homeLat.state, settings.homeLon.state,
+                settings.homeLocator.state, settings.plannerStations.state,
+                settings.plannerStationId.state, settings.plannerMinElevation.state,
+                settings.plannerHours.state, settings.plannerAllSatellites.state,
+                settings.mySatellites.state,
             ).collect { onInputsChanged() }
         }
     }

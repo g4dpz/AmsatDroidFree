@@ -309,5 +309,15 @@ class MapProjectionTest {
             MapProjection.groundTrack(sat, station, Instant.ofEpochMilli(farMs), minutes = 100),
             far.map { it.point },
         )
+
+        // Backward wall-clock jump before the first cached sample: falls back cleanly so leading points are not omitted
+        val backMs = startMs - 60_000L
+        val back = MapProjection.slideGroundTrack(initial, sat, station, backMs, minutes = 100)
+        assertEquals(initial.size, back.size)
+        assertEquals(backMs, back.first().timeMillis)
+        assertEquals(
+            MapProjection.groundTrack(sat, station, Instant.ofEpochMilli(backMs), minutes = 100),
+            back.map { it.point },
+        )
     }
 }
