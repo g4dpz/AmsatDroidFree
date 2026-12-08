@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.domain
 
+import uk.me.g4dpz.satellite.AbstractSatellite
 import uk.me.g4dpz.satellite.GroundStationPosition
+import uk.me.g4dpz.satellite.SatPos
 import uk.me.g4dpz.satellite.Satellite
 import java.time.Instant
 import java.util.Date
@@ -13,6 +15,9 @@ import kotlin.math.roundToInt
  * code reports 0..360).
  */
 data class GeoPoint(val latitudeDeg: Double, val longitudeDeg: Double)
+
+/** A ground-track sample tagged with its timestamp, so a live track can slide forward instead of recalculating all points. */
+data class TimedGeoPoint(val timeMillis: Long, val point: GeoPoint)
 
 /**
  * One piece of the world picture and where it goes on the map, in whole pixels: [srcWidth] columns of the picture from
@@ -109,15 +114,63 @@ object MapProjection {
         minutes: Int,
         stepSeconds: Int = 30,
     ): List<GeoPoint> {
-        val out = ArrayList<GeoPoint>()
-        var t = from.toEpochMilli()
-        val end = t + minutes * 60_000L
+        val start = from.toEpochMilli()
+        val end = start + minutes * 60_000L
+        val stepMs = stepSeconds * 1000L
+        val expected = if (stepMs > 0 && end > start) ((end - start + stepMs - 1) / stepMs).toInt() else 0
+        val out = ArrayList<GeoPoint>(expected)
+        val scratch = SatPos()
+        var t = start
         while (t < end) {
-            val pos = satellite.getPosition(station, Date(t))
-            out.add(GeoPoint(Math.toDegrees(pos.latitude), Math.toDegrees(pos.longitude)))
-            t += stepSeconds * 1000L
+            out.add(subPointAt(satellite, station, t, scratch))
+            t += stepMs
         }
         return out
+    }
+
+    /**
+     * Advances a timed ground track to cover `[fromMillis, fromMillis + minutes)`, reusing points already in [existing]
+     * and propagating only the new tail. Falls back to a full calculation when [existing] is empty or has no overlap.
+     */
+    fun slideGroundTrack(
+        existing: List<TimedGeoPoint>,
+        satellite: Satellite,
+        station: GroundStationPosition,
+        fromMillis: Long,
+        minutes: Int,
+        stepSeconds: Int = 30,
+    ): List<TimedGeoPoint> {
+        val end = fromMillis + minutes * 60_000L
+        val stepMs = stepSeconds * 1000L
+        if (stepMs <= 0 || end <= fromMillis) return emptyList()
+        val expected = ((end - fromMillis + stepMs - 1) / stepMs).toInt()
+        val scratch = SatPos()
+        val out = ArrayList<TimedGeoPoint>(expected)
+        if (existing.isNotEmpty() && existing.last().timeMillis >= fromMillis) {
+            for (sample in existing) {
+                if (sample.timeMillis in fromMillis until end) out.add(sample)
+            }
+        }
+        var t = if (out.isEmpty()) fromMillis else out.last().timeMillis + stepMs
+        while (t < end) {
+            out.add(TimedGeoPoint(t, subPointAt(satellite, station, t, scratch)))
+            t += stepMs
+        }
+        return out
+    }
+
+    private fun subPointAt(
+        satellite: Satellite,
+        station: GroundStationPosition,
+        timeMillis: Long,
+        scratch: SatPos,
+    ): GeoPoint {
+        val pos = if (satellite is AbstractSatellite) {
+            satellite.calculateGroundTrackAt(timeMillis, scratch)
+        } else {
+            satellite.getPosition(station, Date(timeMillis))
+        }
+        return GeoPoint(Math.toDegrees(pos.latitude), Math.toDegrees(pos.longitude))
     }
 
     /** The edge of the area from which the satellite can be seen, from `SatPos.rangeCircle` (rows of lat, lon in degrees). */

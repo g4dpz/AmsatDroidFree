@@ -283,4 +283,31 @@ class MapProjectionTest {
         assertEquals(GeoPoint(-45.0, 0.0), pts[0])
         assertEquals(GeoPoint(44.75, 359.0), pts[359])
     }
+
+    @Test
+    fun slidingGroundTrackMatchesFreshTrackAndReusesOverlappingSamples() {
+        val sat = SatelliteFactory.createSatellite(tle)
+        val station = GroundStationPosition(52.0, -1.0, 0.0)
+        val startMs = start.toEpochMilli()
+        val initial = MapProjection.slideGroundTrack(emptyList(), sat, station, startMs, minutes = 100)
+        assertEquals(MapProjection.groundTrack(sat, station, start, minutes = 100), initial.map { it.point })
+
+        // Advance by 30 s (one step): drops 1 leading point, appends 1 new tail point, reuses the rest
+        val nextMs = startMs + 30_000L
+        val slid = MapProjection.slideGroundTrack(initial, sat, station, nextMs, minutes = 100)
+        assertEquals(initial.size, slid.size)
+        assertTrue("overlapping sample reused by identity", slid[0] === initial[1])
+        assertEquals(
+            MapProjection.groundTrack(sat, station, Instant.ofEpochMilli(nextMs), minutes = 100),
+            slid.map { it.point },
+        )
+
+        // Advance well past the end of the previous track: falls back cleanly to a full calculation
+        val farMs = startMs + 200 * 60_000L
+        val far = MapProjection.slideGroundTrack(slid, sat, station, farMs, minutes = 100)
+        assertEquals(
+            MapProjection.groundTrack(sat, station, Instant.ofEpochMilli(farMs), minutes = 100),
+            far.map { it.point },
+        )
+    }
 }

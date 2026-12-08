@@ -27,11 +27,14 @@ import uk.me.g4dpz.HamSatDroid.domain.OverviewItem
 import uk.me.g4dpz.HamSatDroid.domain.OverviewRows
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteChoice
 import uk.me.g4dpz.HamSatDroid.domain.UpNowRow
+import uk.me.g4dpz.satellite.AbstractSatellite
 import uk.me.g4dpz.satellite.GroundStationPosition
+import uk.me.g4dpz.satellite.Satellite
 import uk.me.g4dpz.satellite.SatelliteFactory
 import uk.me.g4dpz.satellite.TLE
 import java.time.Instant
 import java.util.Date
+import java.util.IdentityHashMap
 
 /** What the overview screen shows. */
 data class OverviewUiState(
@@ -126,19 +129,36 @@ class OverviewViewModel(
             )
         }
         job = viewModelScope.launch {
+            val accumulated = LinkedHashMap<Int, OverviewItem.Result>(key.tles.size)
+            var doneCount = 0
+            var lastEmitNanos = System.nanoTime()
             calculator.calculate(key.tles, lat, lon, Instant.ofEpochMilli(startedAt), key.hours).collect { item ->
-                _state.update {
-                    it.copy(
-                        done = it.done + 1,
-                        results = if (item is OverviewItem.Result) it.results + (item.catnum to item) else it.results,
-                    )
+                doneCount++
+                if (item is OverviewItem.Result) accumulated[item.catnum] = item
+                val nowNanos = System.nanoTime()
+                if (nowNanos - lastEmitNanos >= PROGRESS_EMIT_INTERVAL_NANOS) {
+                    lastEmitNanos = nowNanos
+                    _state.update { it.copy(done = doneCount, results = LinkedHashMap(accumulated)) }
                 }
             }
             val elapsed = clock() - startedAt
             log("Overview of ${key.tles.size} satellites for ${key.hours} h took $elapsed ms")
-            _state.update { it.copy(calculating = false, elapsedMillis = elapsed) }
+            _state.update {
+                it.copy(
+                    calculating = false,
+                    done = doneCount,
+                    results = LinkedHashMap(accumulated),
+                    elapsedMillis = elapsed,
+                )
+            }
         }
     }
+
+    // Cached index and LEO satellite models for the 2-second up-now refresh (touched only on positionDispatcher).
+    private var cachedTlesRef: List<TLE>? = null
+    private var cachedChosen: Set<Int>? = null
+    private var cachedByCatnum: Map<Int, TLE> = emptyMap()
+    private val cachedLeoSatellites = IdentityHashMap<TLE, Satellite>()
 
     /**
      * The "Up now" list, with positions worked out again every [UP_NOW_REFRESH_MILLIS] while the screen is showing
@@ -155,18 +175,42 @@ class OverviewViewModel(
         val current = _state.value
         val lat = LocationText.toDegrees(settings.homeLat.value) ?: return emptyList()
         val lon = LocationText.toDegrees(settings.homeLon.value) ?: return emptyList()
-        // The same record per catalogue number as the calculation used (the first), so passes and positions agree
-        val byCatnum = SatelliteChoice.forSearch(tles.value, settings.mySatellites.value).tles.associateBy { it.catnum }
         val candidates = OverviewRows.upNowCandidates(current.results.values, now)
+        if (candidates.isEmpty()) return emptyList()
+
+        // The same record per catalogue number as the calculation used (the first), so passes and positions agree.
+        val currentTles = tles.value
+        val currentChosen = settings.mySatellites.value
+        if (currentTles !== cachedTlesRef || currentChosen != cachedChosen) {
+            cachedTlesRef = currentTles
+            cachedChosen = currentChosen
+            cachedByCatnum = SatelliteChoice.forSearch(currentTles, currentChosen).tles.associateBy { it.catnum }
+            cachedLeoSatellites.clear()
+        }
+        // One station suffices here: candidates are evaluated sequentially on this coroutine.
+        val station = GroundStationPosition(lat, lon, 0.0)
+        val nowMillis = now.toEpochMilli()
         val positions = candidates.associate { r ->
-            r.catnum to byCatnum[r.catnum]?.let { tle -> position(tle, lat, lon, now) }
+            r.catnum to cachedByCatnum[r.catnum]?.let { tle -> position(tle, station, nowMillis) }
         }
         return OverviewRows.upNow(candidates, now) { positions[it] }
     }
 
-    /** A fresh satellite and ground station each time: the prediction code writes into both. */
-    private fun position(tle: TLE, lat: Double, lon: Double, now: Instant): AzEl? = try {
-        val pos = SatelliteFactory.createSatellite(tle).getPosition(GroundStationPosition(lat, lon, 0.0), Date.from(now))
+    /**
+     * Reuses the LEO [Satellite] across 2-second ticks (SGP4 is stateless across timestamps); deep-space satellites are
+     * created afresh so periodic state does not drift across ticks.
+     */
+    private fun position(tle: TLE, station: GroundStationPosition, nowMillis: Long): AzEl? = try {
+        val sat = if (tle.isDeepspace) {
+            SatelliteFactory.createSatellite(tle)
+        } else {
+            cachedLeoSatellites.getOrPut(tle) { SatelliteFactory.createSatellite(tle) }
+        }
+        val pos = if (sat is AbstractSatellite) {
+            sat.getObservation(station, nowMillis)
+        } else {
+            sat.getPosition(station, Date(nowMillis))
+        }
         AzEl(Math.toDegrees(pos.azimuth), Math.toDegrees(pos.elevation))
     } catch (e: IllegalArgumentException) {
         null
@@ -175,5 +219,6 @@ class OverviewViewModel(
     companion object {
         private const val TAG = "Overview"
         const val UP_NOW_REFRESH_MILLIS = 2_000L
+        private const val PROGRESS_EMIT_INTERVAL_NANOS = 100_000_000L
     }
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.domain
 
+import uk.me.g4dpz.satellite.AbstractSatellite
 import uk.me.g4dpz.satellite.GroundStationPosition
+import uk.me.g4dpz.satellite.SatPos
 import uk.me.g4dpz.satellite.Satellite
 import java.time.Instant
 import java.util.Date
@@ -62,13 +64,20 @@ object SkyGeometry {
         end: Instant,
         stepSeconds: Int = 5,
     ): List<AzEl> {
-        val out = ArrayList<AzEl>()
         var t = start.toEpochMilli()
         val endMillis = end.toEpochMilli()
+        val stepMs = stepSeconds * 1000L
+        val expected = if (stepMs > 0 && endMillis > t) ((endMillis - t + stepMs - 1) / stepMs).toInt() else 0
+        val out = ArrayList<AzEl>(expected)
+        val scratch = SatPos()
         while (t < endMillis) {
-            val pos = satellite.getPosition(station, Date(t))
+            val pos = if (satellite is AbstractSatellite) {
+                satellite.getObservation(station, t, scratch)
+            } else {
+                satellite.getPosition(station, Date(t))
+            }
             out.add(AzEl(pos.azimuth, pos.elevation))
-            t += stepSeconds * 1000L
+            t += stepMs
         }
         return out
     }

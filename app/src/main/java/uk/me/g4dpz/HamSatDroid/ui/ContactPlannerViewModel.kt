@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -130,11 +131,13 @@ class ContactPlannerViewModel(
 
     init {
         viewModelScope.launch {
+            // drop(1): lastKey and _state are already initialised from the current values of all flows.
             merge<Any?>(
-                tles, selectedCatnum, settings.homeLat.state, settings.homeLon.state, settings.homeLocator.state,
-                settings.plannerStations.state,
-                settings.plannerStationId.state, settings.plannerMinElevation.state, settings.plannerHours.state,
-                settings.plannerAllSatellites.state, settings.mySatellites.state,
+                tles.drop(1), selectedCatnum.drop(1), settings.homeLat.state.drop(1), settings.homeLon.state.drop(1),
+                settings.homeLocator.state.drop(1), settings.plannerStations.state.drop(1),
+                settings.plannerStationId.state.drop(1), settings.plannerMinElevation.state.drop(1),
+                settings.plannerHours.state.drop(1), settings.plannerAllSatellites.state.drop(1),
+                settings.mySatellites.state.drop(1),
             ).collect { onInputsChanged() }
         }
     }
@@ -329,21 +332,50 @@ class ContactPlannerViewModel(
         // Assigned before it runs: with an immediate dispatcher the body starts inside launch, and a stop that arrives
         // from within the search must find the job it is meant to cancel.
         val search = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val accumulatedWindows = ArrayList<MutualWindow>()
+            val accumulatedUsable = ArrayList<PlannerItem.UsableNow>()
+            var windowsDirty = false
+            var doneCount = 0
+            var lastEmitNanos = System.nanoTime()
             calculator.calculate(satellites, home, other, key.minElevation.toDouble(), Instant.ofEpochMilli(startedAt), key.hours)
                 .collect { item ->
                     ensureActive() // a result that arrives after the search was stopped or replaced is not used
-                    _state.update { s ->
-                        s.copy(
-                            progress = s.progress?.let { (done, total) -> done + 1 to total },
-                            windows = if (item is PlannerItem.Windows) (s.windows + item.windows).sortedBy { it.start } else s.windows,
-                            usableNow = if (item is PlannerItem.UsableNow) s.usableNow + item else s.usableNow,
-                        )
+                    doneCount++
+                    when (item) {
+                        is PlannerItem.Windows -> if (item.windows.isNotEmpty()) {
+                            accumulatedWindows.addAll(item.windows)
+                            windowsDirty = true
+                        }
+                        is PlannerItem.UsableNow -> accumulatedUsable.add(item)
+                        is PlannerItem.Skipped -> Unit
+                    }
+                    val nowNanos = System.nanoTime()
+                    if (nowNanos - lastEmitNanos >= PROGRESS_EMIT_INTERVAL_NANOS) {
+                        lastEmitNanos = nowNanos
+                        if (windowsDirty) {
+                            accumulatedWindows.sortBy { it.start }
+                            windowsDirty = false
+                        }
+                        val windowsSnapshot = accumulatedWindows.toList()
+                        val usableSnapshot = accumulatedUsable.toList()
+                        _state.update { s ->
+                            s.copy(
+                                progress = if (key.all) doneCount to satellites.size else null,
+                                windows = windowsSnapshot,
+                                usableNow = usableSnapshot,
+                            )
+                        }
                     }
                 }
             // A search that was stopped or replaced during its last result must not mark the new one as done
             ensureActive()
+            if (windowsDirty) accumulatedWindows.sortBy { it.start }
+            val finalWindows = accumulatedWindows.toList()
+            val finalUsable = accumulatedUsable.toList()
             finished = true
-            _state.update { it.copy(searching = false, done = true, progress = null) }
+            _state.update {
+                it.copy(searching = false, done = true, progress = null, windows = finalWindows, usableNow = finalUsable)
+            }
             dropEnded()
             log("Contact planner: ${satellites.size} satellite(s) over ${key.hours} h took ${clock() - startedAt} ms")
         }
@@ -374,5 +406,6 @@ class ContactPlannerViewModel(
     companion object {
         private const val TAG = "ContactPlanner"
         const val TICK_MILLIS = 60_000L
+        private const val PROGRESS_EMIT_INTERVAL_NANOS = 100_000_000L
     }
 }
