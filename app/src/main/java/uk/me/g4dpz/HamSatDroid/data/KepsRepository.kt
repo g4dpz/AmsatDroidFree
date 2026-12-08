@@ -79,7 +79,9 @@ class KepsRepository(
         for (name in candidateFiles()) {
             val stored = files.readTextOrNull(name)?.let(KepsJson::decode) ?: continue
             if (stored.elements.isEmpty()) continue
-            val active = stored.elements.filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) }
+            val active = stored.elements.filterNot {
+                OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now)
+            }
             if (active.isEmpty()) continue
             val tles = toTles(active)
             if (tles.isNotEmpty()) return LoadedKeps(tles, stored.source, stored.fetchedAtMillis.takeIf { it > 0 })

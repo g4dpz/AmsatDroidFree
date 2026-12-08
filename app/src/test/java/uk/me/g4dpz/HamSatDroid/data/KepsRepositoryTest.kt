@@ -34,9 +34,22 @@ class KepsRepositoryTest {
 
     private val celestrakJson get() = resource("celestrak_amateur_sample.json")
     private val bundledTle get() = File("src/main/res/raw/nasabare.txt").readText()
+    /** Fresh 2026-11-04 TLE text (3 satellites, distinct from the 8 in celestrak_amateur_sample.json). */
+    private val amsatTle = """
+        AO-07
+        1 07530U 74089B   26308.33037904 -.00000031  00000-0  93505-4 0  9990
+        2 07530 101.9852 357.3590 0012341 158.1588 214.0209 12.53700974382348
+        ISS
+        1 25544U 98067A   26308.22910186  .00008710  00000-0  16156-3 0  9994
+        2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736
+        QO-100
+        1 43700U 18090A   26308.96903829  .00000160  00000-0  00000-0 0  9990
+        2 43700   0.0165  45.4473 0002139 260.4289 144.5548  1.00275961 29419
+    """.trimIndent()
     private val hour = 60L * 60 * 1000
 
-    private var now = 1_800_000_000_000L
+    // 2026-11-05 00:00 UTC, matching the 2026-11-04 epochs in celestrak_amateur_sample.json and amsatTle
+    private var now = java.time.Instant.parse("2026-11-05T00:00:00Z").toEpochMilli()
     private val downloader = FakeDownloader()
     private fun files() = FileStore(File(tmp.root, "data"))
     private fun repo(active: KepsSource = KepsSource.DEFAULT) =
@@ -85,20 +98,16 @@ class KepsRepositoryTest {
         repo().refresh(KepsSource.AMATEUR_CELESTRAK)
         val amateurFetchedAt = now
         now += hour
-        downloader.next = ok(bundledTle) // 60 satellites, a different list from the 8 amateur ones
+        downloader.next = ok(amsatTle) // 3 satellites, a different list from the 8 amateur ones
         assertTrue(repo(KepsSource.AMATEUR_AMSAT).refresh(KepsSource.AMATEUR_AMSAT) is RefreshResult.Updated)
         return amateurFetchedAt
     }
-
-    /** Active satellites in the 2010 bundled TLE file that have not obviously deorbited by [now]. */
-    private val activeBundledCount: Int
-        get() = TleTextParser.parse(bundledTle).elements.count { !OrbitalDecay.isObviouslyDeorbited(it, now) }
 
     @Test
     fun downloadingASecondSourceDoesNotDiscardTheFirst() {
         downloadAmateurThenAmsat()
         assertEquals(8, repo(KepsSource.AMATEUR_CELESTRAK).load().tles.size)
-        assertEquals(activeBundledCount, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+        assertEquals(3, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
     }
 
     @Test
@@ -164,7 +173,7 @@ class KepsRepositoryTest {
     // ---- the single file earlier versions used ----
 
     private fun elementsOf(count: Int): List<OrbitalElements> =
-        TleTextParser.parse(bundledTle).elements.take(count)
+        OmmJsonParser.parse(celestrakJson).elements.take(count)
 
     @Test
     fun anOldKepsFileIsMovedToItsSourcesOwnFile() {
@@ -210,10 +219,10 @@ class KepsRepositoryTest {
     @Test
     fun refreshingAfterUpgradingKeepsTheMigratedCopyOfAnotherSource() {
         files().writeTextAtomic("keps.json", KepsJson.encode(StoredKeps("AMATEUR_CELESTRAK", 5, elementsOf(4))))
-        downloader.next = ok(bundledTle)
+        downloader.next = ok(amsatTle)
         assertTrue(repo(KepsSource.AMATEUR_AMSAT).refresh(KepsSource.AMATEUR_AMSAT) is RefreshResult.Updated)
         assertEquals(4, repo(KepsSource.AMATEUR_CELESTRAK).load().tles.size) // not thrown away by the new download
-        assertEquals(activeBundledCount, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+        assertEquals(3, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
     }
 
     @Test
@@ -283,12 +292,9 @@ class KepsRepositoryTest {
 
     @Test
     fun refreshFromAmsatTleText() {
-        downloader.next = ok(bundledTle)
+        downloader.next = ok(amsatTle)
         val result = repo().refresh(KepsSource.AMATEUR_AMSAT)
-        assertTrue(result is RefreshResult.Updated)
-        val updated = result as RefreshResult.Updated
-        assertEquals(activeBundledCount, updated.count)
-        assertEquals(60 - activeBundledCount, updated.skipped)
+        assertEquals(RefreshResult.Updated(count = 3, skipped = 0, fetchedAtMillis = now), result)
         assertEquals("AMATEUR_AMSAT", repo().load().source)
     }
 
@@ -334,7 +340,7 @@ class KepsRepositoryTest {
     fun differentSourcesHaveSeparateWindows() {
         downloader.next = ok(celestrakJson)
         repo().refresh(KepsSource.AMATEUR_CELESTRAK)
-        downloader.next = ok(bundledTle)
+        downloader.next = ok(amsatTle)
         assertTrue(repo().refresh(KepsSource.AMATEUR_AMSAT) is RefreshResult.Updated)
         assertEquals(2, downloader.requested.size)
     }
@@ -573,6 +579,25 @@ class KepsRepositoryTest {
         val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
         assertTrue("Expected bundled fallback when all cached satellites decayed", loaded.isBundled)
         assertTrue(loaded.tles.none { it.catnum == 60209 })
+    }
+
+    @Test
+    fun loadSkipsExpiredLegacyCacheAndFallsBackToBundled() {
+        downloader.next = ok(amsatTle)
+        assertEquals(
+            RefreshResult.Updated(count = 3, skipped = 0, fetchedAtMillis = now),
+            repo(KepsSource.AMATEUR_AMSAT).refresh(KepsSource.AMATEUR_AMSAT),
+        )
+        assertEquals(3, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+
+        // 40 days later: LEO entries (AO-07, ISS) expired (>30d), GEO QO-100 (<90d) still active.
+        now += 40L * 24 * hour
+        assertEquals(listOf("QO-100"), repo(KepsSource.AMATEUR_AMSAT).load().tles.map { it.name })
+
+        // 100 days later: GEO QO-100 also expired (>90d) -> legacy cache skipped rather than returning expired elements.
+        now += 60L * 24 * hour
+        val loaded = repo(KepsSource.AMATEUR_AMSAT).load()
+        assertTrue("Expected bundled fallback when every legacy cached element expired", loaded.isBundled)
     }
 
     // ---- misc ----

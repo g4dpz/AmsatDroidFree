@@ -19,15 +19,15 @@ class OrbitalElementValidatorTest {
     fun validatesAmsatAndOscarWatchFixturesAndRejectsDecayedRecords() {
         val amsat = KepsAutoParser.parse(resource("amsat_gp_sample.json"))
         val validAmsat = amsat.elements.filter { OrbitalElementValidator.validate(it, nowMillis) is ValidationOutcome.Valid }
-        // 7 parsed from amsat_gp_sample.json; SO-125 is rejected as decayed -> 6 active
-        assertEquals(6, validAmsat.size)
-        assertTrue(validAmsat.none { it.catnum == 63492 })
+        // 7 parsed from amsat_gp_sample.json; SO-125 (decayed) and IO-86 (557d expired) rejected -> 5 active
+        assertEquals(5, validAmsat.size)
+        assertTrue(validAmsat.none { it.catnum in setOf(63492, 40931) })
 
         val ow = KepsAutoParser.parse(resource("oscarwatch_tle_sample.txt"))
         val validOw = ow.elements.filter { OrbitalElementValidator.validate(it, nowMillis) is ValidationOutcome.Valid }
-        // 14 parsed from oscarwatch_tle_sample.txt; MO-122, ArcticSat-1, SO-125 rejected as decayed -> 11 active
-        assertEquals(11, validOw.size)
-        assertTrue(validOw.none { it.catnum in setOf(60209, 61762, 63492) })
+        // 14 parsed from oscarwatch_tle_sample.txt; MO-122, ArcticSat-1, SO-125 (decayed) and IO-86, IO-117 (expired) rejected -> 9 active
+        assertEquals(9, validOw.size)
+        assertTrue(validOw.none { it.catnum in setOf(60209, 61762, 63492, 40931, 53106) })
     }
 
     @Test
@@ -96,5 +96,26 @@ class OrbitalElementValidatorTest {
         val outcome = OrbitalElementValidator.validate(decayed, nowMillis)
         assertTrue(outcome is ValidationOutcome.Rejected)
         assertEquals(true, (outcome as ValidationOutcome.Rejected).isDeorbited)
+    }
+
+    @Test
+    fun enforcesThirtyDayLeoAndNinetyDayDeepSpaceAgeCutoffs() {
+        val dayMillis = 86_400_000L
+        val iss = KepsAutoParser.parse(resource("amsat_gp_sample.json")).elements.first { it.catnum == 25544 }
+        val qo100 = KepsAutoParser.parse(resource("oscarwatch_tle_sample.txt")).elements.first { it.catnum == 43700 }
+
+        // LEO (meanMotion >= 11.25): 29 days old -> Valid; 31 days old -> Rejected(isExpired = true)
+        assertEquals(ValidationOutcome.Valid, OrbitalElementValidator.validate(iss, iss.epochMillis() + 29L * dayMillis))
+        val expiredLeo = OrbitalElementValidator.validate(iss, iss.epochMillis() + 31L * dayMillis)
+        assertTrue("Expected Rejected for 31d-old LEO, got $expiredLeo", expiredLeo is ValidationOutcome.Rejected)
+        assertEquals(true, (expiredLeo as ValidationOutcome.Rejected).isExpired)
+        assertEquals(false, expiredLeo.isDeorbited)
+
+        // MEO/HEO/GEO (meanMotion < 11.25): 60 days old -> Valid; 91 days old -> Rejected(isExpired = true)
+        assertEquals(ValidationOutcome.Valid, OrbitalElementValidator.validate(qo100, qo100.epochMillis() + 60L * dayMillis))
+        val expiredDeepSpace = OrbitalElementValidator.validate(qo100, qo100.epochMillis() + 91L * dayMillis)
+        assertTrue("Expected Rejected for 91d-old GEO, got $expiredDeepSpace", expiredDeepSpace is ValidationOutcome.Rejected)
+        assertEquals(true, (expiredDeepSpace as ValidationOutcome.Rejected).isExpired)
+        assertEquals(false, expiredDeepSpace.isDeorbited)
     }
 }

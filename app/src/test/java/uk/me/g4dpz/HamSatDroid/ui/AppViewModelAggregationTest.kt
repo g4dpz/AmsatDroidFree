@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -46,7 +48,7 @@ class AppViewModelAggregationTest {
     private val dispatcher = UnconfinedTestDispatcher()
     private val memory = MemoryStore()
     private val settings = SettingsRepository(memory)
-    private val now = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+    private var now = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
 
     private val handlers = ConcurrentHashMap<String, () -> DownloadResponse>()
     private val routingDownloader = KepsDownloader { url ->
@@ -104,7 +106,7 @@ class AppViewModelAggregationTest {
         val vm = viewModel()
         val state = vm.state.value
 
-        assertEquals(12, state.satellites.size)
+        assertEquals(10, state.satellites.size)
         assertEquals(101101, state.selectedCatnum)
         assertEquals("SO-131", state.selectedSatellite!!.name)
         assertEquals(ProviderIds.OSCARWATCH, state.selectedSatellite!!.providerId)
@@ -113,8 +115,8 @@ class AppViewModelAggregationTest {
         assertEquals(listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP), state.keps.enabledProviders)
 
         val event = withTimeout(1000) { vm.events.first() } as UiEvent.AggregatedKepsUpdated
-        assertEquals(12, event.totalCount)
-        assertEquals(5, event.commonCount)
+        assertEquals(10, event.totalCount)
+        assertEquals(4, event.commonCount)
         assertFalse(event.anyProviderFailed)
     }
 
@@ -124,17 +126,17 @@ class AppViewModelAggregationTest {
         handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
 
         val vm = viewModel()
-        assertEquals(12, vm.state.value.satellites.size)
+        assertEquals(10, vm.state.value.satellites.size)
 
         // Remove network handlers so any accidental network call would fail
         handlers.clear()
         settings.enabledProviders.value = listOf(ProviderIds.OSCARWATCH)
-        assertEquals(11, vm.state.value.satellites.size)
+        assertEquals(9, vm.state.value.satellites.size)
         assertEquals(listOf(ProviderIds.OSCARWATCH), vm.state.value.keps!!.enabledProviders)
 
         // Re-enable AMSAT -> cached AMSAT satellites reappear immediately without network
         settings.enabledProviders.value = listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP)
-        assertEquals(12, vm.state.value.satellites.size)
+        assertEquals(10, vm.state.value.satellites.size)
     }
 
     @Test
@@ -145,14 +147,14 @@ class AppViewModelAggregationTest {
         val vm = viewModel()
         val partial = withTimeout(1000) { vm.events.first() } as UiEvent.AggregatedKepsUpdated
         assertTrue(partial.anyProviderFailed)
-        assertEquals(11, partial.totalCount)
+        assertEquals(9, partial.totalCount)
 
-        // Now both fail on a manual refresh -> KepsFailed emitted, 11 satellites preserved
+        // Now both fail on a manual refresh -> KepsFailed emitted, 9 satellites preserved
         handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(503, "Unavailable") }
         vm.refreshAllKeps(userRequested = true)
         val failed = withTimeout(1000) { vm.events.first() } as UiEvent.KepsFailed
         assertTrue(failed.reason.isNotBlank())
-        assertEquals(11, vm.state.value.satellites.size)
+        assertEquals(9, vm.state.value.satellites.size)
     }
 
     @Test
@@ -163,21 +165,59 @@ class AppViewModelAggregationTest {
             .refresh(KepsSource.AMATEUR_CELESTRAK)
         settings.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
 
-        // No keps_aggregate.json yet and MANUAL mode -> keeps legacy 6 active satellites without downloading
+        // No keps_aggregate.json yet and MANUAL mode -> keeps legacy 5 active satellites without downloading
         val upgraded = viewModel(legacyDownloader)
-        assertEquals(6, upgraded.state.value.satellites.size)
+        assertEquals(5, upgraded.state.value.satellites.size)
         assertFalse(upgraded.state.value.keps!!.isBundled)
 
         // Manual refresh populates aggregate catalogue
         handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
         handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
         upgraded.refreshAllKeps(userRequested = true)
-        assertEquals(12, upgraded.state.value.satellites.size)
+        assertEquals(10, upgraded.state.value.satellites.size)
 
         // Subsequent completely offline launch loads directly from keps_aggregate.json
         handlers.clear()
         val offline = viewModel()
-        assertEquals(12, offline.state.value.satellites.size)
+        assertEquals(10, offline.state.value.satellites.size)
+        assertEquals("AGGREGATED", offline.state.value.keps!!.source)
+    }
+
+    @Test
+    fun http304AfterAllElementsExpireClearsActiveSatellitesWithoutRestoringBundled() = runTest {
+        settings.enabledProviders.value = listOf(ProviderIds.AMSAT_GP)
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson, etag = "\"v1\"") }
+
+        val vm = viewModel()
+        assertEquals(5, vm.state.value.satellites.size)
+        vm.selectSatellite(25544)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        assertTrue("Expected calculated ISS passes before expiry", vm.state.value.passes.isNotEmpty())
+        assertNotNull("Expected saved passes in passStore", PassStore(files()).load())
+
+        // Advance 40 days so all 5 LEO satellites expire, and server answers HTTP 304 Not Modified.
+        now += 40L * 86_400_000L
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(304, "") }
+        vm.refreshAllKeps(userRequested = true)
+
+        assertTrue("Expired satellites must be cleared rather than retained or replaced by bundled", vm.state.value.satellites.isEmpty())
+        assertTrue("Displayed passes for expired satellites must be cleared", vm.state.value.passes.isEmpty())
+        assertNull("Saved passes in passStore must be cleared so they cannot reappear on restart", PassStore(files()).load())
+        assertEquals("AGGREGATED", vm.state.value.keps!!.source)
+        assertFalse(vm.state.value.keps!!.isBundled)
+
+        // Changing aggregation strategy in MANUAL mode preserves the empty exhausted catalogue rather than loading bundled.
+        settings.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
+        settings.aggregationStrategy.value = uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY
+        assertTrue(vm.state.value.satellites.isEmpty())
+        assertEquals("AGGREGATED", vm.state.value.keps!!.source)
+
+        // Subsequent offline launch in MANUAL mode also preserves empty exhausted state instead of loading bundled 2010 TLEs.
+        handlers.clear()
+        val offline = viewModel()
+        assertTrue(offline.state.value.satellites.isEmpty())
+        assertTrue(offline.state.value.passes.isEmpty())
         assertEquals("AGGREGATED", offline.state.value.keps!!.source)
     }
 }

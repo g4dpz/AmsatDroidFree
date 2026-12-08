@@ -60,14 +60,14 @@ class CatalogueAggregatorTest {
             nowMillis = nowMillis,
         )
 
-        // AMSAT active: 6 (AO-07, UO-11, ISS, UmKA, IO-86, SO-131)
-        // OscarWatch active: 11 (AO-07, ISS, IO-86, QO-100, IO-117, UmKA-1, BY70-4, AO-130, AO-129, SO-131, SO-132)
-        // Common: 5 (AO-07, ISS, IO-86, UmKA-1, SO-131); Union: 12
-        assertEquals(12, cat.satellites.size)
-        assertEquals(12, cat.satellites.map { it.elements.catnum }.toSet().size) // zero duplicates
-        assertEquals(5, cat.stats.commonToAllEnabled)
+        // AMSAT active: 5 (AO-07, UO-11, ISS, UmKA, SO-131; IO-86 expired, SO-125 decayed)
+        // OscarWatch active: 9 (AO-07, ISS, QO-100, UmKA-1, BY70-4, AO-130, AO-129, SO-131, SO-132; IO-86/IO-117 expired)
+        // Common: 4 (AO-07, ISS, UmKA-1, SO-131); Union: 10
+        assertEquals(10, cat.satellites.size)
+        assertEquals(10, cat.satellites.map { it.elements.catnum }.toSet().size) // zero duplicates
+        assertEquals(4, cat.stats.commonToAllEnabled)
         assertEquals(1, cat.stats.uniqueByProvider[ProviderIds.AMSAT_GP]) // UO-11
-        assertEquals(6, cat.stats.uniqueByProvider[ProviderIds.OSCARWATCH]) // QO-100, IO-117, BY70-4, AO-130, AO-129, SO-132
+        assertEquals(5, cat.stats.uniqueByProvider[ProviderIds.OSCARWATCH]) // QO-100, BY70-4, AO-130, AO-129, SO-132
 
         // OscarWatch name preferred where both providers carry the satellite
         val umka = cat.satellites.first { it.elements.catnum == 57172 }
@@ -316,5 +316,29 @@ class CatalogueAggregatorTest {
             allowEpochRegression = true,
         )
         assertEquals(listOf(25544), owOnly.satellites.map { it.elements.catnum })
+    }
+
+    @Test
+    fun expiredSatellitesAreNotRetainedInWithdrawalGrace() {
+        val iss = element(25544, "ISS", epochDay = 342.0, meanMotion = 15.5)
+        val oldLeo = element(40931, "IO-86", epochDay = 151.0, meanMotion = 14.79)
+        val prev = CatalogueAggregator.aggregate(
+            snapshots = listOf(ProviderSnapshot(ProviderIds.AMSAT_GP, listOf(iss, oldLeo))),
+            providerPriority = listOf(ProviderIds.AMSAT_GP),
+            strategy = AggregationStrategy.NEWEST_EPOCH,
+            nowMillis = nowMillis,
+        )
+        assertEquals(2, prev.satellites.size)
+
+        // Next refresh omits the expired IO-86 (> 30d old): withdrawal grace must drop it immediately, not retain it.
+        val next = CatalogueAggregator.aggregate(
+            snapshots = listOf(ProviderSnapshot(ProviderIds.AMSAT_GP, listOf(iss))),
+            providerPriority = listOf(ProviderIds.AMSAT_GP),
+            strategy = AggregationStrategy.NEWEST_EPOCH,
+            nowMillis = nowMillis + 3_600_000L,
+            previousCatalogue = prev,
+        )
+        assertEquals(listOf(25544), next.satellites.map { it.elements.catnum })
+        assertEquals(0, next.stats.withdrawnCount)
     }
 }

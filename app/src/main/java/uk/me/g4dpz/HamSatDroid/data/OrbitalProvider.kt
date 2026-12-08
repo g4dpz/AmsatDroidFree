@@ -142,6 +142,7 @@ class HttpOrbitalDataProvider(
                         name = el.name,
                         reason = validation.reason,
                         isDeorbited = validation.isDeorbited,
+                        isExpired = validation.isExpired,
                     )
                 )
             }

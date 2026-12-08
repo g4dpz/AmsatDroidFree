@@ -680,11 +680,11 @@ private fun PassesControls(
         if (state.mode == PassesMode.ONE) {
             state.selectedSatellite?.let { sat ->
                 sat.providerId?.let { pid ->
-                    val providerLabel = providerLabelRes(pid)?.let { stringResource(it) } ?: pid
+                    val providerLabel = providerShortLabelRes(pid)?.let { stringResource(it) } ?: pid
                     Text(
                         stringResource(
                             R.string.passes_satellite_provenance,
-                            sat.catnum,
+                            sat.name,
                             providerLabel,
                             formats.dateTime(sat.epochMillis),
                         ),

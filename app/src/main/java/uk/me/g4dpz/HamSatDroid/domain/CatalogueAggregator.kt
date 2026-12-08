@@ -168,7 +168,8 @@ object CatalogueAggregator {
                 prev != null &&
                 prev.selectedProviderId in enabledSet &&
                 prev.epochMillis > pickedEpoch &&
-                !OrbitalDecay.isObviouslyDeorbited(prev.elements, nowMillis)
+                !OrbitalDecay.isObviouslyDeorbited(prev.elements, nowMillis) &&
+                !OrbitalElementValidator.isExpired(prev.elements, nowMillis)
 
             val winningProviderId: String
             val winningElements: OrbitalElements
@@ -224,8 +225,10 @@ object CatalogueAggregator {
                 val prev = previousByCatnum[catnum]!!
                 // If the satellite's provider was explicitly disabled, remove it immediately.
                 if (prev.selectedProviderId !in enabledSet) continue
-                // Never retain obviously deorbited satellites.
-                if (OrbitalDecay.isObviouslyDeorbited(prev.elements, nowMillis)) continue
+                // Never retain obviously deorbited or expired (> 30d LEO / > 90d MEO/HEO/GEO) satellites.
+                if (OrbitalDecay.isObviouslyDeorbited(prev.elements, nowMillis) ||
+                    OrbitalElementValidator.isExpired(prev.elements, nowMillis)
+                ) continue
 
                 val withdrawnSince = if (allProvidersRefreshed) {
                     prev.withdrawnSinceMillis ?: nowMillis

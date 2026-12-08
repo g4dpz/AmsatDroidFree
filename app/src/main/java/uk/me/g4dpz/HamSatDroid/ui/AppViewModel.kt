@@ -765,9 +765,10 @@ class AppViewModel(
         }
 
         // Until the first successful download only the elements shipped with the app (or a pre-aggregation cache) are
-        // available, so fetch once when automatic updates are enabled.
+        // available, so fetch once when automatic updates are enabled (also retry if an existing aggregate has expired).
         if (aggregatedKeps != null) {
-            if (aggregatedKeps.loadCatalogue() == null && settings.kepsUpdateInterval.value.isAutomatic) {
+            val existing = aggregatedKeps.loadCatalogue()
+            if ((existing == null || existing.satellites.isEmpty()) && settings.kepsUpdateInterval.value.isAutomatic) {
                 refreshAggregatedNow(userRequested = false)
             }
         } else if (loaded.isBundled && settings.autoKepsRefresh.value) {
@@ -789,11 +790,9 @@ class AppViewModel(
             val tles = catalogue.satellites.mapNotNull { sat ->
                 runCatching { TLE.fromElements(sat.elements) }.getOrNull()
             }
-            if (tles.isNotEmpty()) {
-                kepsModified = aggregatedKeps.lastModifiedMillis()
-                applyAggregated(catalogue, tles, preferred)
-                return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
-            }
+            kepsModified = aggregatedKeps.lastModifiedMillis()
+            applyAggregated(catalogue, tles, preferred)
+            return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
         }
         val loaded = keps.load()
         kepsModified = currentKepsModified()
@@ -819,11 +818,20 @@ class AppViewModel(
             }
             .sortedWith(SatelliteOrder.byName { it.name })
         val selected = items.firstOrNull { it.catnum == preferred }?.catnum ?: items.firstOrNull()?.catnum
+        val current = _state.value
+        val lostDisplayedOrActive = items.isEmpty() ||
+            (current.selectedCatnum != null && current.selectedCatnum !in index) ||
+            current.passes.any { it.catnum !in index } ||
+            current.alwaysUp.any { it.catnum !in index } ||
+            (current.calculating && current.satellites.any { it.catnum !in index })
+        if (lostDisplayedOrActive) {
+            cancelAndClearResults()
+        }
         val stale = if (_state.value.mode == PassesMode.MINE) mergedStaleNow() else _state.value.staleSatellites
         val lastFailure = aggregatedKeps?.let(::latestProviderFailure)
         _state.update {
             it.copy(
-                staleSatellites = stale,
+                staleSatellites = if (items.isEmpty()) emptyList() else stale,
                 loading = false,
                 satellites = items,
                 selectedCatnum = selected,

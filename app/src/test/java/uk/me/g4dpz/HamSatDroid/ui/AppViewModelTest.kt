@@ -607,21 +607,33 @@ class AppViewModelTest {
         assertEquals(1, downloader.requested.size)
     }
 
+    /** Fresh 2026-11-04 TLE text (3 satellites) matching [downloadNow]. */
+    private val freshAmsatTle = """
+        AO-07
+        1 07530U 74089B   26308.33037904 -.00000031  00000-0  93505-4 0  9990
+        2 07530 101.9852 357.3590 0012341 158.1588 214.0209 12.53700974382348
+        ISS
+        1 25544U 98067A   26308.22910186  .00008710  00000-0  16156-3 0  9994
+        2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736
+        QO-100
+        1 43700U 18090A   26308.96903829  .00000160  00000-0  00000-0 0  9990
+        2 43700   0.0165  45.4473 0002139 260.4289 144.5548  1.00275961 29419
+    """.trimIndent()
+
     @Test
     fun choosingAnotherSourceAndGoingBackKeepsBothListsAndNeedsNoSecondDownload() = runTest {
         // The tester's report: amateur downloaded, then another set, then back to amateur inside the two hours. The
         // amateur list used to be gone and could not be downloaded again, so it was out of reach for two hours.
-        val expectedAmsatCount = activeBundledCount(downloadNow)
         downloader.next = { DownloadResponse(200, celestrakJson) }
         val vm = viewModel(clock = { downloadNow }) // the first automatic download: Celestrak amateur
         assertEquals(8, vm.state.value.satellites.size)
         assertEquals(UiEvent.KepsUpdated(8), withTimeout(1000) { vm.events.first() })
 
-        downloader.next = { DownloadResponse(200, bundledTle) }
+        downloader.next = { DownloadResponse(200, freshAmsatTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
-        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
+        assertEquals(3, vm.state.value.satellites.size)
         assertEquals("AMATEUR_AMSAT", vm.state.value.keps!!.source)
-        assertEquals(UiEvent.KepsUpdated(expectedAmsatCount), withTimeout(1000) { vm.events.first() })
+        assertEquals(UiEvent.KepsUpdated(3), withTimeout(1000) { vm.events.first() })
 
         vm.refreshKeps(KepsSource.AMATEUR_CELESTRAK) // inside its two hours
         assertEquals(8, vm.state.value.satellites.size)
@@ -633,18 +645,17 @@ class AppViewModelTest {
         assertEquals(2, downloader.requested.size) // no third request
 
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT) // and forward again, also with no request
-        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
+        assertEquals(3, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size)
     }
 
     @Test
     fun changingTheSourceInSettingsShowsItsStoredCopyWithoutAnyDownload() = runTest {
-        val expectedAmsatCount = activeBundledCount(downloadNow)
         downloader.next = { DownloadResponse(200, celestrakJson) }
         val vm = viewModel(clock = { downloadNow })
-        downloader.next = { DownloadResponse(200, bundledTle) }
+        downloader.next = { DownloadResponse(200, freshAmsatTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
-        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
+        assertEquals(3, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size)
 
         // What the Settings screen does: it only stores the choice
@@ -653,7 +664,7 @@ class AppViewModelTest {
         assertEquals("AMATEUR_CELESTRAK", vm.state.value.keps!!.source)
 
         settings.kepsSource.value = KepsSource.AMATEUR_AMSAT
-        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
+        assertEquals(3, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size) // no request at all
     }
 
@@ -663,7 +674,7 @@ class AppViewModelTest {
         val repo = KepsRepository(files(), downloader, { bundledTle }, { now }, { settings.kepsSource.value })
         downloader.next = { DownloadResponse(200, celestrakJson) }
         val vm = AppViewModel(repo, passStore(), settings, PassCalculator(), { now }, dispatcher, ioDispatcher = dispatcher)
-        downloader.next = { DownloadResponse(200, bundledTle) }
+        downloader.next = { DownloadResponse(200, freshAmsatTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
         assertEquals("AMATEUR_AMSAT", vm.state.value.keps!!.source)
 
