@@ -552,6 +552,29 @@ class KepsRepositoryTest {
         assertEquals(listOf("ISS"), loaded.tles.map { it.name })
     }
 
+    @Test
+    fun loadFallsBackToBundledWhenEveryCachedSatelliteHasDecayed() {
+        // Store a single satellite (MO-122) on its epoch day while still above 100 km
+        now = java.time.Instant.parse("2026-11-29T19:00:00Z").toEpochMilli()
+        val onlyMo122 = """
+            MO-122
+            1 60209U 24125G   26333.79069534  .06420761  23963-5  82675-3 0  9996
+            2 60209  97.1701 198.4556 0003805 258.7257 101.3614 16.35897791135689
+        """.trimIndent()
+        downloader.next = ok(onlyMo122)
+        assertEquals(
+            RefreshResult.Updated(count = 1, skipped = 0, fetchedAtMillis = now),
+            repo(KepsSource.AMATEUR_OSCARWATCH).refresh(KepsSource.AMATEUR_OSCARWATCH),
+        )
+        assertEquals(listOf("MO-122"), repo(KepsSource.AMATEUR_OSCARWATCH).load().tles.map { it.name })
+
+        // Ten days later MO-122 has decayed: load must NOT return the known-deorbited satellite; it falls back to bundled.
+        now += 10L * 24 * hour
+        val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
+        assertTrue("Expected bundled fallback when all cached satellites decayed", loaded.isBundled)
+        assertTrue(loaded.tles.none { it.catnum == 60209 })
+    }
+
     // ---- misc ----
 
     @Test

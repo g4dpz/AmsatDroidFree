@@ -276,6 +276,23 @@ class AggregatedKepsRepositoryTest {
     }
 
     @Test
+    fun loadCatalogueReturnsNullWhenEveryCachedSatelliteHasDecayed() {
+        now = Instant.parse("2026-11-29T19:00:00Z").toEpochMilli()
+        val onlyMo122 = """
+            MO-122
+            1 60209U 24125G   26333.79069534  .06420761  23963-5  82675-3 0  9996
+            2 60209  97.1701 198.4556 0003805 258.7257 101.3614 16.35897791135689
+        """.trimIndent()
+        config = config.copy(enabledProviderIds = listOf(ProviderIds.OSCARWATCH))
+        downloader.handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { _, _ -> DownloadResponse(200, onlyMo122) }
+        assertTrue(repo().refresh() is MultiProviderRefreshResult.Completed)
+        assertEquals(1, repo().loadCatalogue()!!.satellites.size)
+
+        now += 10L * 86_400_000L
+        assertNull("All-decayed aggregate must return null rather than restoring known-deorbited satellites", repo().loadCatalogue())
+    }
+
+    @Test
     fun reaggregateDeletesObsoleteAggregateWhenRemainingEnabledProviderHasNoCache() {
         downloader.handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { _, _ -> DownloadResponse(200, owTle) }
         downloader.handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { _, _ -> DownloadResponse(503, "Unavailable") }

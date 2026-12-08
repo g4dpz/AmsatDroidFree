@@ -1078,4 +1078,101 @@ class AppViewModelTest {
         vm.calculate() // calculated from now, finishing after the start was moved forty days on
         assertTrue("the warning for the new start time stays", vm.state.value.staleSatellites.isNotEmpty())
     }
+
+    // ---- multi-source config fetch & backoff ----
+
+    @Test
+    fun strategyPriorityAndManualProviderEnableNeverTriggerDownloads() {
+        val downloadCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val owTle = javaClass.classLoader!!.getResourceAsStream("oscarwatch_tle_sample.txt")!!.bufferedReader().use { it.readText() }
+        val amsatJson = javaClass.classLoader!!.getResourceAsStream("amsat_gp_sample.json")!!.bufferedReader().use { it.readText() }
+        val testNow = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val multiDownloader = object : uk.me.g4dpz.HamSatDroid.data.KepsDownloader {
+            override fun download(url: String) = downloadConditional(url, null, null)
+            override fun downloadConditional(url: String, ifNoneMatch: String?, ifModifiedSince: String?): DownloadResponse {
+                downloadCalls.incrementAndGet()
+                return when (url) {
+                    uk.me.g4dpz.HamSatDroid.data.DefaultProviders.DEFAULT_OSCARWATCH_URL -> DownloadResponse(200, owTle)
+                    uk.me.g4dpz.HamSatDroid.data.DefaultProviders.DEFAULT_AMSAT_GP_URL -> DownloadResponse(200, amsatJson)
+                    else -> DownloadResponse(404, "Not found")
+                }
+            }
+        }
+        settings.kepsUpdateInterval.value = uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval.MANUAL
+        settings.enabledProviders.value = listOf(uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH)
+        val aggRepo = uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository(
+            files = FileStore(File(tmp.root, "agg-manual")),
+            providers = {
+                uk.me.g4dpz.HamSatDroid.data.DefaultProviders.defaults().map {
+                    uk.me.g4dpz.HamSatDroid.data.HttpOrbitalDataProvider(it, multiDownloader)
+                }
+            },
+            config = { settings.aggregationConfig() },
+            clock = { testNow },
+        )
+        // Seed only OscarWatch cache, leaving AMSAT uncached.
+        assertTrue(aggRepo.refresh() is uk.me.g4dpz.HamSatDroid.data.MultiProviderRefreshResult.Completed)
+        downloadCalls.set(0)
+
+        val vm = AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals(0, downloadCalls.get())
+
+        // Changing strategy or priority must only reaggregate, never download.
+        settings.aggregationStrategy.value = uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY
+        settings.providerPriority.value = listOf(
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.AMSAT_GP,
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH,
+        )
+        assertEquals(0, downloadCalls.get())
+
+        // Enabling an uncached provider in MANUAL mode must also NOT trigger a network download.
+        settings.enabledProviders.value = listOf(
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH,
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.AMSAT_GP,
+        )
+        assertEquals(0, downloadCalls.get())
+        assertTrue(vm.state.value.satellites.isNotEmpty())
+    }
+
+    @Test
+    fun automaticStartupRefreshRespectsPermanentFailureBackoff() {
+        val downloadCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        var testNow = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val refusingDownloader = object : uk.me.g4dpz.HamSatDroid.data.KepsDownloader {
+            override fun download(url: String) = downloadConditional(url, null, null)
+            override fun downloadConditional(url: String, ifNoneMatch: String?, ifModifiedSince: String?): DownloadResponse {
+                downloadCalls.incrementAndGet()
+                return DownloadResponse(403, "Forbidden")
+            }
+        }
+        settings.kepsUpdateInterval.value = uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval.EVERY_12_HOURS
+        val aggRepo = uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository(
+            files = FileStore(File(tmp.root, "agg-backoff")),
+            providers = {
+                uk.me.g4dpz.HamSatDroid.data.DefaultProviders.defaults().map {
+                    uk.me.g4dpz.HamSatDroid.data.HttpOrbitalDataProvider(it, refusingDownloader)
+                }
+            },
+            config = { settings.aggregationConfig() },
+            clock = { testNow },
+        )
+
+        // First launch: both providers return 403 (permanent) and no aggregate exists.
+        AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals(2, downloadCalls.get())
+
+        // Second launch 10 minutes later: automatic startup refresh must respect permanent backoff (0 network calls).
+        testNow += 10 * 60_000L
+        AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals("Automatic startup refresh must not hammer permanently refused providers", 2, downloadCalls.get())
+    }
 }

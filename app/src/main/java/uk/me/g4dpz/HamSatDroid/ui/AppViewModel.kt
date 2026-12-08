@@ -156,9 +156,11 @@ class AppViewModel(
             settings.kepsSource.state.drop(1).collect { reload(currentSelection()) }
         }
         // Multi-source config changes (enabling/disabling providers, priority order, aggregation strategy) re-aggregate
-        // immediately from cached provider data (FR-036) and fetch any newly enabled provider that has no cache yet.
+        // immediately from cached provider data (FR-036). Only newly enabled providers without a cache trigger a
+        // background fetch, and only when automatic updates are enabled.
         if (aggregatedKeps != null) {
             viewModelScope.launch(ioDispatcher) {
+                var previousEnabled = settings.enabledProviders.value
                 combine(
                     settings.enabledProviders.state,
                     settings.providerPriority.state,
@@ -166,14 +168,18 @@ class AppViewModel(
                 ) { enabled, priority, strategy -> Triple(enabled, priority, strategy) }
                     .drop(1)
                     .collect { (enabled, _, _) ->
+                        val newlyEnabled = enabled.filter { it !in previousEnabled }
+                        previousEnabled = enabled
                         aggregatedKeps.reaggregate(allowEpochRegression = true)
                         reload(currentSelection())
-                        val missingCache = enabled.any { id ->
-                            val cache = aggregatedKeps.loadProviderCache(id)
-                            cache == null || cache.elements.isEmpty()
-                        }
-                        if (missingCache) {
-                            refreshAggregatedNow(userRequested = false)
+                        if (newlyEnabled.isNotEmpty() && settings.kepsUpdateInterval.value.isAutomatic) {
+                            val missingCache = newlyEnabled.any { id ->
+                                val cache = aggregatedKeps.loadProviderCache(id)
+                                cache == null || cache.elements.isEmpty()
+                            }
+                            if (missingCache) {
+                                refreshAggregatedNow(userRequested = false)
+                            }
                         }
                     }
             }
@@ -640,7 +646,7 @@ class AppViewModel(
         val repo = aggregatedKeps ?: return
         _state.update { it.copy(downloadingKeps = true) }
         try {
-            when (val result = repo.refresh()) {
+            when (val result = repo.refresh(respectPermanentBackoff = !userRequested)) {
                 is MultiProviderRefreshResult.Completed -> {
                     val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
                     reload(preferred)

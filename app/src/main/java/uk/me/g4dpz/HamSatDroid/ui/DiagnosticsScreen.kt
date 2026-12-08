@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,17 +36,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.DefaultProviders
+import uk.me.g4dpz.HamSatDroid.data.FileStore
 import uk.me.g4dpz.HamSatDroid.data.ProviderStatus
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.data.createAggregatedKepsRepository
@@ -51,6 +58,8 @@ import uk.me.g4dpz.HamSatDroid.domain.DiagnosticsSnapshot
 import uk.me.g4dpz.HamSatDroid.domain.OrbitalDiagnosticsReport
 import uk.me.g4dpz.HamSatDroid.domain.ProviderDiagnostic
 import uk.me.g4dpz.HamSatDroid.domain.SatelliteComparison
+import java.io.File
+import java.io.IOException
 
 private enum class SatelliteFilter { ALL, COMMON, STALE, DISCREPANCIES }
 
@@ -68,6 +77,7 @@ fun DiagnosticsScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val formats = rememberDisplayFormats()
+    val scope = rememberCoroutineScope()
 
     val appVersion = remember {
         try {
@@ -113,15 +123,23 @@ fun DiagnosticsScreen(
                         enabled = snapshot != null,
                         onClick = {
                             val current = snapshot ?: return@IconButton
-                            val reportText = OrbitalDiagnosticsReport.formatPlainText(current, appVersion)
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, resources.getString(R.string.diag_title))
-                                putExtra(Intent.EXTRA_TEXT, reportText)
+                            val subject = resources.getString(R.string.diag_title)
+                            val chooserTitle = resources.getString(R.string.diag_share_chooser)
+                            scope.launch {
+                                val sendIntent = withContext(ioDispatcher) {
+                                    try {
+                                        val reportText = OrbitalDiagnosticsReport.formatPlainText(current, appVersion)
+                                        createDiagnosticShareIntent(context, subject, reportText)
+                                    } catch (e: IOException) {
+                                        null
+                                    }
+                                } ?: return@launch
+                                try {
+                                    context.startActivity(Intent.createChooser(sendIntent, chooserTitle))
+                                } catch (e: ActivityNotFoundException) {
+                                    // No share target installed on this device.
+                                }
                             }
-                            context.startActivity(
-                                Intent.createChooser(sendIntent, resources.getString(R.string.diag_share_chooser))
-                            )
                         },
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.diag_share))
@@ -373,5 +391,27 @@ private fun SatelliteComparisonCard(sat: SatelliteComparison, formats: DisplayFo
                 )
             }
         }
+    }
+}
+
+private const val DIAGNOSTICS_CACHE_SUBDIR = "diagnostics"
+private const val DIAGNOSTICS_REPORT_FILE = "orbital-diagnostics.txt"
+
+/**
+ * Writes [reportText] to the app's cache directory and returns an [Intent.ACTION_SEND] sharing it via [FileProvider]
+ * so large reports never hit Android's Binder IPC limit (`TransactionTooLargeException`).
+ */
+@Throws(IOException::class)
+internal fun createDiagnosticShareIntent(context: Context, subject: String, reportText: String): Intent {
+    val dir = File(context.cacheDir, DIAGNOSTICS_CACHE_SUBDIR)
+    FileStore(dir).writeTextAtomic(DIAGNOSTICS_REPORT_FILE, reportText)
+    val reportFile = File(dir, DIAGNOSTICS_REPORT_FILE)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", reportFile)
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri(subject, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }

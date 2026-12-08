@@ -76,7 +76,8 @@ class AggregatedKepsRepository(
 
     /**
      * Loads the persisted aggregated catalogue without network access (FR-027, FR-029).
-     * Drops entries that have obviously deorbited since last aggregation unless every entry has decayed.
+     * Drops entries that have obviously deorbited since last aggregation, returning null if every cached entry has
+     * decayed so callers fall back rather than showing known-deorbited satellites.
      */
     fun loadCatalogue(): AggregatedCatalogue? {
         val text = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE) ?: return null
@@ -84,7 +85,8 @@ class AggregatedKepsRepository(
         if (stored.satellites.isEmpty()) return null
         val now = clock()
         val active = stored.satellites.filterNot { OrbitalDecay.isObviouslyDeorbited(it.elements, now) }
-        return if (active.isEmpty() || active.size == stored.satellites.size) {
+        if (active.isEmpty()) return null
+        return if (active.size == stored.satellites.size) {
             stored
         } else {
             stored.copy(

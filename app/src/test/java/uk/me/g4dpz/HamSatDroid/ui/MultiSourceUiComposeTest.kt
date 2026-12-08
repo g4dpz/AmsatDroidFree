@@ -181,4 +181,30 @@ class MultiSourceUiComposeTest {
         list.performScrollToNode(hasText("NORAD 101101"))
         compose.onNodeWithText("NORAD 101101").assertIsDisplayed()
     }
+
+    @Test
+    fun diagnosticShareUsesFileProviderStreamUriInsteadOfExtraText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val largeReport = buildString {
+            appendLine("AmsatDroid Orbital Data Diagnostics")
+            repeat(5_000) { i -> appendLine("- ${10000 + i} SAT-$i: OSCARWATCH (ONLY_PROVIDER) [STALE(10d)]") }
+        }
+
+        val intent = createDiagnosticShareIntent(context, "Orbital data diagnostics", largeReport)
+
+        assertEquals(android.content.Intent.ACTION_SEND, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertEquals("Orbital data diagnostics", intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT))
+        assertEquals(null, intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+        assertTrue(intent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)!!
+        assertEquals("content", uri.scheme)
+        assertEquals("${context.packageName}.fileprovider", uri.authority)
+        assertEquals(uri, intent.clipData!!.getItemAt(0).uri)
+
+        val cachedFile = java.io.File(context.cacheDir, "diagnostics/orbital-diagnostics.txt")
+        assertTrue(cachedFile.isFile)
+        assertEquals(largeReport, cachedFile.readText())
+    }
 }
