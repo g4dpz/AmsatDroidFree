@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uk.me.g4dpz.HamSatDroid.R
@@ -62,6 +63,7 @@ private enum class SatelliteFilter { ALL, COMMON, STALE, DISCREPANCIES }
 fun DiagnosticsScreen(
     settings: SettingsRepository,
     onBack: () -> Unit,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -81,7 +83,7 @@ fun DiagnosticsScreen(
     var filter by remember { mutableStateOf(SatelliteFilter.ALL) }
 
     LaunchedEffect(reloadKey) {
-        snapshot = withContext(Dispatchers.IO) {
+        snapshot = withContext(ioDispatcher) {
             val repo = createAggregatedKepsRepository(context)
             val configs = DefaultProviders.defaults(amsatEndpoint = settings.amsatGpEndpoint.value)
             OrbitalDiagnosticsReport.build(
