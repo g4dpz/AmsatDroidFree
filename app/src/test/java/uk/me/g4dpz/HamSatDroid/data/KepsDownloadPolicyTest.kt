@@ -106,6 +106,13 @@ class KepsDownloadPolicyTest {
     }
 
     @Test
+    fun notModifiedIsClassifiedSeparatelyAndNeverRetried() {
+        val outcome = KepsDownloadPolicy.classify(304)
+        assertEquals(DownloadOutcome.NotModified, outcome)
+        assertFalse(KepsDownloadPolicy.shouldRetry(outcome, 0))
+    }
+
+    @Test
     fun successIsNeverRetried() {
         assertFalse(KepsDownloadPolicy.shouldRetry(DownloadOutcome.Success, 0))
     }

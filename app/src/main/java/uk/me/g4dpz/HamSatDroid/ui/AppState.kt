@@ -3,6 +3,7 @@ package uk.me.g4dpz.HamSatDroid.ui
 
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
 import uk.me.g4dpz.HamSatDroid.data.KepsStatus
+import uk.me.g4dpz.HamSatDroid.data.ProviderRefreshSummary
 import uk.me.g4dpz.HamSatDroid.domain.AlwaysUpSatellite
 import uk.me.g4dpz.HamSatDroid.domain.PassHeader
 import uk.me.g4dpz.HamSatDroid.domain.PassSummary
@@ -15,16 +16,20 @@ data class SatelliteItem(
     val name: String,
     /** The epoch of the satellite's elements, in milliseconds since 1970 UTC (see `ElementAge`). */
     val epochMillis: Long = 0L,
+    /** Identifier of the provider that supplied this satellite's orbital elements, or null for legacy/bundled. */
+    val providerId: String? = null,
 )
 
 /** Where the current elements came from, for the About dialog. */
 data class KepsInfo(
-    /** A keps source key, or "BUNDLED". */
+    /** A keps source key, `"AGGREGATED"`, or `"BUNDLED"`. */
     val source: String,
     val fetchedAtMillis: Long?,
     val isBundled: Boolean,
     val satelliteCount: Int,
     val lastFailure: KepsStatus.Failure?,
+    val enabledProviders: List<String> = emptyList(),
+    val commonCount: Int = 0,
 )
 
 /** Everything the screens need to draw, as one immutable value. */
@@ -84,6 +89,14 @@ data class AppUiState(
 /** One-off things the UI should tell the user about (shown once, not kept in the state). */
 sealed interface UiEvent {
     data class KepsUpdated(val satelliteCount: Int) : UiEvent
+
+    /** Multi-provider refresh completed (full or partial success). */
+    data class AggregatedKepsUpdated(
+        val totalCount: Int,
+        val providerResults: List<ProviderRefreshSummary>,
+        val commonCount: Int,
+        val anyProviderFailed: Boolean,
+    ) : UiEvent
 
     /**
      * The same source was fetched less than two hours ago, so nothing was downloaded and its stored copy (fetched at

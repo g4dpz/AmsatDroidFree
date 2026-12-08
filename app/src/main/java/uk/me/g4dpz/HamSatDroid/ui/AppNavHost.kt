@@ -38,6 +38,7 @@ object Routes {
     const val SETUP = "setup"
     const val PLANNER = "planner"
     const val CHOOSE_SATELLITES = "choose-satellites"
+    const val DIAGNOSTICS = "diagnostics"
 
     /** The station editor; the optional id names the station to edit, none adds a new one. */
     const val PLANNER_STATION = "planner/station"
@@ -198,8 +199,12 @@ fun AppNavHost(
                     (context.applicationContext as HamSatDroidApp).rescheduleAlerts()
                 },
                 onChooseSatellites = { navController.navigate(Routes.CHOOSE_SATELLITES) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onBack = { navController.popBackStack() },
             )
+        }
+        composable(Routes.DIAGNOSTICS) {
+            DiagnosticsScreen(settings, onBack = { navController.popBackStack() })
         }
         composable(Routes.CHOOSE_SATELLITES) {
             ChooseSatellitesScreen(viewModel, settings, onLeave = { navController.popBackStack() })

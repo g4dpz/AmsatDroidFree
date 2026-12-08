@@ -238,4 +238,62 @@ class SettingsRepositoryTest {
         assertTrue(SettingsRepository.DEFAULT_OVERVIEW_HOURS in SettingsRepository.OVERVIEW_HOUR_CHOICES)
         assertTrue(0 in SettingsRepository.OVERVIEW_MIN_ELEVATION_CHOICES)
     }
+
+    @Test
+    fun legacyAutoKepsRefreshMigratesToUpdateIntervalWithoutLosingExistingSettings() {
+        // Legacy install with automatic refresh OFF and existing user data
+        store.map[SettingsRepository.AUTO_KEPS_REFRESH] = false
+        store.map[SettingsRepository.HOME_LOCATOR] = "IO91vl"
+        store.map[SettingsRepository.SELECTED_CATNUM] = 101101
+        store.map[SettingsRepository.MY_SATELLITES] = "25544,101098,101101"
+
+        val upgraded = settings()
+        assertEquals(KepsUpdateInterval.MANUAL, upgraded.kepsUpdateInterval.value)
+        assertEquals("IO91vl", upgraded.homeLocator.value)
+        assertEquals(101101, upgraded.selectedCatnum.value)
+        assertEquals(setOf(25544, 101098, 101101), upgraded.mySatellites.value)
+        assertEquals(listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP), upgraded.enabledProviders.value)
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.NEWEST_EPOCH, upgraded.aggregationStrategy.value)
+
+        // Legacy install with automatic refresh ON migrates to 24h
+        val store2 = uk.me.g4dpz.HamSatDroid.testsupport.MemoryStore()
+        store2.map[SettingsRepository.AUTO_KEPS_REFRESH] = true
+        assertEquals(KepsUpdateInterval.EVERY_24_HOURS, SettingsRepository(store2).kepsUpdateInterval.value)
+    }
+
+    @Test
+    fun multiSourceProviderSettingsPersistAndEnforceConstraints() {
+        val a = settings()
+        a.kepsUpdateInterval.value = KepsUpdateInterval.EVERY_6_HOURS
+        a.enabledProviders.value = listOf(ProviderIds.AMSAT_GP)
+        a.providerPriority.value = listOf(ProviderIds.AMSAT_GP, ProviderIds.OSCARWATCH)
+        a.aggregationStrategy.value = uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY
+        a.amsatGpEndpoint.value = "https://www.amsat.org/gpdata/current/daily-bulletin.json"
+
+        val b = settings()
+        assertEquals(KepsUpdateInterval.EVERY_6_HOURS, b.kepsUpdateInterval.value)
+        assertTrue(b.autoKepsRefresh.value)
+        assertEquals(listOf(ProviderIds.AMSAT_GP), b.enabledProviders.value)
+        assertEquals(listOf(ProviderIds.AMSAT_GP, ProviderIds.OSCARWATCH), b.providerPriority.value)
+        assertEquals(uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY, b.aggregationStrategy.value)
+        assertEquals("https://www.amsat.org/gpdata/current/daily-bulletin.json", b.amsatGpEndpoint.value)
+
+        // Setting MANUAL syncs autoKepsRefresh to false
+        b.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
+        assertFalse(b.autoKepsRefresh.value)
+
+        // Must reject empty enabled providers and plain http AMSAT endpoint
+        try {
+            b.enabledProviders.value = emptyList()
+            fail("expected IllegalArgumentException for empty enabledProviders")
+        } catch (expected: IllegalArgumentException) {
+            // expected
+        }
+        try {
+            b.amsatGpEndpoint.value = "http://insecure.example/bulletin.json"
+            fail("expected IllegalArgumentException for non-https endpoint")
+        } catch (expected: IllegalArgumentException) {
+            // expected
+        }
+    }
 }

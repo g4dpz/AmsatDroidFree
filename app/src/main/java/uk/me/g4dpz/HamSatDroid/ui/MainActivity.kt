@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.data.FileStore
 import uk.me.g4dpz.HamSatDroid.data.PassStore
+import uk.me.g4dpz.HamSatDroid.data.createAggregatedKepsRepository
 import uk.me.g4dpz.HamSatDroid.data.createKepsRepository
 import uk.me.g4dpz.HamSatDroid.location.LocationFetcher
 import uk.me.g4dpz.HamSatDroid.ui.theme.HamSatDroidTheme
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
                 AppViewModel(
                     createKepsRepository(app), PassStore(FileStore(app.filesDir)), app.settings,
                     onDataChanged = { WidgetRefresh.updateAll(app) },
+                    aggregatedKeps = createAggregatedKepsRepository(app),
                 )
             }
         }

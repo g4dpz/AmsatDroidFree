@@ -10,6 +10,7 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import uk.me.g4dpz.HamSatDroid.domain.OrbitalDecay
 import uk.me.g4dpz.satellite.OrbitalElements
 import java.io.File
 import java.io.IOException
@@ -89,11 +90,15 @@ class KepsRepositoryTest {
         return amateurFetchedAt
     }
 
+    /** Active satellites in the 2010 bundled TLE file that have not obviously deorbited by [now]. */
+    private val activeBundledCount: Int
+        get() = TleTextParser.parse(bundledTle).elements.count { !OrbitalDecay.isObviouslyDeorbited(it, now) }
+
     @Test
     fun downloadingASecondSourceDoesNotDiscardTheFirst() {
         downloadAmateurThenAmsat()
         assertEquals(8, repo(KepsSource.AMATEUR_CELESTRAK).load().tles.size)
-        assertEquals(60, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+        assertEquals(activeBundledCount, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
     }
 
     @Test
@@ -208,7 +213,7 @@ class KepsRepositoryTest {
         downloader.next = ok(bundledTle)
         assertTrue(repo(KepsSource.AMATEUR_AMSAT).refresh(KepsSource.AMATEUR_AMSAT) is RefreshResult.Updated)
         assertEquals(4, repo(KepsSource.AMATEUR_CELESTRAK).load().tles.size) // not thrown away by the new download
-        assertEquals(60, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
+        assertEquals(activeBundledCount, repo(KepsSource.AMATEUR_AMSAT).load().tles.size)
     }
 
     @Test
@@ -281,7 +286,9 @@ class KepsRepositoryTest {
         downloader.next = ok(bundledTle)
         val result = repo().refresh(KepsSource.AMATEUR_AMSAT)
         assertTrue(result is RefreshResult.Updated)
-        assertEquals(60, (result as RefreshResult.Updated).count)
+        val updated = result as RefreshResult.Updated
+        assertEquals(activeBundledCount, updated.count)
+        assertEquals(60 - activeBundledCount, updated.skipped)
         assertEquals("AMATEUR_AMSAT", repo().load().source)
     }
 
@@ -482,6 +489,92 @@ class KepsRepositoryTest {
         assertEquals(1, results.count { it is RefreshResult.TooSoon })
     }
 
+    // ---- OscarWatch & deorbited satellites ----
+
+    @Test
+    fun refreshDropsObviouslyDeorbitedSatellitesAndCountsThemAsSkipped() {
+        now = java.time.Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val oscarwatchSample = """
+            AO-129
+            1 A1098U 26227CL  26342.14287589  .00012156  00000-0  59950-3 0  9994
+            2 A1098  97.4405  50.4921 0003670 232.9529 127.1370 15.18060126 10224
+            MO-122
+            1 60209U 24125G   26333.79069534  .06420761  23963-5  82675-3 0  9996
+            2 60209  97.1701 198.4556 0003805 258.7257 101.3614 16.35897791135689
+            ArcticSat-1
+            1 61762U 24199AD  26165.34303744  .14484756  25559-5  25151-3 0  9992
+            2 61762  97.2729  49.6147 0010303 244.1546 115.8695 16.47295417137679
+        """.trimIndent()
+        downloader.next = ok(oscarwatchSample)
+        val result = repo(KepsSource.AMATEUR_OSCARWATCH).refresh(KepsSource.AMATEUR_OSCARWATCH)
+        assertEquals(RefreshResult.Updated(count = 1, skipped = 2, fetchedAtMillis = now), result)
+        val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
+        assertEquals(listOf("AO-129"), loaded.tles.map { it.name })
+        assertEquals(listOf(101098), loaded.tles.map { it.catnum })
+    }
+
+    @Test
+    fun refreshFailsWhenEverySatelliteInDownloadHasDeorbited() {
+        now = java.time.Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val onlyDeorbited = """
+            SO-125
+            1 63492U 25052BN  26141.26653985  .06534464  24594-5  20838-2 0  9990
+            2 63492  97.3646  46.2798 0012126 212.7126 147.3417 16.26141574 66567
+        """.trimIndent()
+        downloader.next = ok(onlyDeorbited)
+        val result = repo(KepsSource.AMATEUR_OSCARWATCH).refresh(KepsSource.AMATEUR_OSCARWATCH)
+        assertTrue(result is RefreshResult.Failed)
+        assertTrue((result as RefreshResult.Failed).outcome is DownloadOutcome.Permanent)
+    }
+
+    @Test
+    fun loadDropsSatellitesThatDecayedSinceDownloadWithoutTouchingBundledFallback() {
+        // Download on MO-122's epoch day when both satellites are still above 100 km
+        now = java.time.Instant.parse("2026-11-29T19:00:00Z").toEpochMilli()
+        val sample = """
+            ISS
+            1 25544U 98067A   26333.79069534  .00008710  00000-0  16156-3 0  9994
+            2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736
+            MO-122
+            1 60209U 24125G   26333.79069534  .06420761  23963-5  82675-3 0  9996
+            2 60209  97.1701 198.4556 0003805 258.7257 101.3614 16.35897791135689
+        """.trimIndent()
+        downloader.next = ok(sample)
+        assertEquals(
+            RefreshResult.Updated(count = 2, skipped = 0, fetchedAtMillis = now),
+            repo(KepsSource.AMATEUR_OSCARWATCH).refresh(KepsSource.AMATEUR_OSCARWATCH),
+        )
+        assertEquals(2, repo(KepsSource.AMATEUR_OSCARWATCH).load().tles.size)
+
+        // Ten days later without a refresh, MO-122 is dropped on load while ISS stays
+        now += 10L * 24 * hour
+        val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
+        assertEquals(listOf("ISS"), loaded.tles.map { it.name })
+    }
+
+    @Test
+    fun loadFallsBackToBundledWhenEveryCachedSatelliteHasDecayed() {
+        // Store a single satellite (MO-122) on its epoch day while still above 100 km
+        now = java.time.Instant.parse("2026-11-29T19:00:00Z").toEpochMilli()
+        val onlyMo122 = """
+            MO-122
+            1 60209U 24125G   26333.79069534  .06420761  23963-5  82675-3 0  9996
+            2 60209  97.1701 198.4556 0003805 258.7257 101.3614 16.35897791135689
+        """.trimIndent()
+        downloader.next = ok(onlyMo122)
+        assertEquals(
+            RefreshResult.Updated(count = 1, skipped = 0, fetchedAtMillis = now),
+            repo(KepsSource.AMATEUR_OSCARWATCH).refresh(KepsSource.AMATEUR_OSCARWATCH),
+        )
+        assertEquals(listOf("MO-122"), repo(KepsSource.AMATEUR_OSCARWATCH).load().tles.map { it.name })
+
+        // Ten days later MO-122 has decayed: load must NOT return the known-deorbited satellite; it falls back to bundled.
+        now += 10L * 24 * hour
+        val loaded = repo(KepsSource.AMATEUR_OSCARWATCH).load()
+        assertTrue("Expected bundled fallback when all cached satellites decayed", loaded.isBundled)
+        assertTrue(loaded.tles.none { it.catnum == 60209 })
+    }
+
     // ---- misc ----
 
     @Test
@@ -545,5 +638,20 @@ class KepsRepositoryTest {
         assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321,"elements":[]} trailing"""))
         assertNull(KepsJson.decodeFetchedAtMillis("{ not valid json"))
         assertNull(KepsJson.decodeFetchedAtMillis(""))
+    }
+
+    @Test
+    fun legacySchema1JsonWithoutOptionalGpMetadataStillDecodes() {
+        val legacyJson = """{"schema":1,"source":"AMATEUR_CELESTRAK","fetchedAtMillis":123,"elements":[
+            {"name":"AO-07","catnum":7530,"epochYear":2026,"epochDay":342.33,"meanMotion":12.537,"eccentricity":0.0012,
+             "inclination":101.98,"raan":357.35,"argPerigee":158.15,"meanAnomaly":214.02,
+             "bstar":9.35e-5,"meanMotionDot":-3.1e-7,"meanMotionDdot":0.0,"elementSetNo":999,"revAtEpoch":38234}
+        ]}"""
+        val decoded = KepsJson.decode(legacyJson)!!
+        val e = decoded.elements.single()
+        assertEquals(7530, e.catnum)
+        assertEquals("", e.objectId)
+        assertEquals(0, e.ephemerisType)
+        assertEquals("U", e.classificationType)
     }
 }

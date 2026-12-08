@@ -84,6 +84,7 @@ import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
+import uk.me.g4dpz.HamSatDroid.data.ProviderStatus
 import uk.me.g4dpz.HamSatDroid.domain.AlwaysUpSatellite
 import uk.me.g4dpz.HamSatDroid.domain.ElementAge
 import uk.me.g4dpz.HamSatDroid.domain.PassFilter
@@ -162,6 +163,22 @@ fun HomeScreen(
             when (event) {
                 is UiEvent.KepsUpdated ->
                     snackbar.showSnackbar(resources.getQuantityString(R.plurals.keps_updated, event.satelliteCount, event.satelliteCount))
+                is UiEvent.AggregatedKepsUpdated -> {
+                    val parts = event.providerResults.map { r ->
+                        val name = providerLabelRes(r.providerId)?.let { resources.getString(it) } ?: r.providerId
+                        if (r.status == ProviderStatus.FAILED) {
+                            resources.getString(R.string.keps_provider_count_failed, name)
+                        } else {
+                            resources.getString(R.string.keps_provider_count_ok, name, r.validCount)
+                        }
+                    } + if (event.commonCount > 0 && event.providerResults.size > 1) {
+                        listOf(resources.getString(R.string.keps_common_count, event.commonCount))
+                    } else {
+                        emptyList()
+                    }
+                    val resId = if (event.anyProviderFailed) R.string.keps_aggregated_partial else R.string.keps_aggregated_updated
+                    snackbar.showSnackbar(resources.getString(resId, event.totalCount, parts.joinToString(", ")))
+                }
                 is UiEvent.KepsTooSoon -> {
                     val sourceName = resources.getString(event.source.labelRes)
                     kepsDialog = KepsDialog(
@@ -219,22 +236,9 @@ fun HomeScreen(
                             }
                             HorizontalDivider()
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.menu_update_keps),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                },
-                                enabled = false,
-                                onClick = {},
+                                text = { Text(stringResource(R.string.menu_update_keps)) },
+                                onClick = { menuOpen = false; viewModel.refreshAllKeps() },
                             )
-                            for (source in KepsSource.entries) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(source.labelRes)) },
-                                    onClick = { menuOpen = false; viewModel.refreshKeps(source) },
-                                )
-                            }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_help)) },
@@ -672,9 +676,22 @@ private fun PassesControls(
             }
         }
 
-        // Old elements give wrong predictions; measured from the prediction start, which may be in the future
+        // Satellite provenance & stale-element warning (Section 12.5 & 12.6)
         if (state.mode == PassesMode.ONE) {
             state.selectedSatellite?.let { sat ->
+                sat.providerId?.let { pid ->
+                    val providerLabel = providerLabelRes(pid)?.let { stringResource(it) } ?: pid
+                    Text(
+                        stringResource(
+                            R.string.passes_satellite_provenance,
+                            sat.catnum,
+                            providerLabel,
+                            formats.dateTime(sat.epochMillis),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val reference = state.startTime?.toEpochMilli() ?: System.currentTimeMillis()
                 ElementAge.staleDays(sat.epochMillis, reference)?.let { days ->
                     Text(
@@ -884,6 +901,7 @@ private fun StartTimePicker(initial: Instant, onDismiss: () -> Unit, onSet: (Ins
 @Composable
 fun AboutDialog(keps: KepsInfo?, formats: DisplayFormats, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val version = remember {
         try {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
@@ -900,15 +918,27 @@ fun AboutDialog(keps: KepsInfo?, formats: DisplayFormats, onDismiss: () -> Unit)
                 Text(stringResource(R.string.AboutString).trimIndent().trim(), style = MaterialTheme.typography.bodyMedium)
                 if (keps != null) {
                     Text(
-                        if (keps.isBundled) {
-                            stringResource(R.string.about_keps_bundled)
-                        } else {
-                            val source = KepsSource.entries.firstOrNull { it.key == keps.source }
-                                ?.let { stringResource(it.labelRes) } ?: keps.source
-                            pluralStringResource(
-                                R.plurals.about_keps_downloaded, keps.satelliteCount,
-                                source, keps.fetchedAtMillis?.let { formats.dateTime(it) } ?: "", keps.satelliteCount,
-                            )
+                        when {
+                            keps.isBundled -> stringResource(R.string.about_keps_bundled)
+                            keps.enabledProviders.isNotEmpty() -> {
+                                val providersText = keps.enabledProviders.joinToString(" + ") { id ->
+                                    providerLabelRes(id)?.let { resources.getString(it) } ?: id
+                                }
+                                stringResource(
+                                    R.string.about_keps_aggregated,
+                                    providersText,
+                                    keps.fetchedAtMillis?.let { formats.dateTime(it) } ?: "",
+                                    keps.satelliteCount,
+                                )
+                            }
+                            else -> {
+                                val source = KepsSource.entries.firstOrNull { it.key == keps.source }
+                                    ?.let { stringResource(it.labelRes) } ?: keps.source
+                                pluralStringResource(
+                                    R.plurals.about_keps_downloaded, keps.satelliteCount,
+                                    source, keps.fetchedAtMillis?.let { formats.dateTime(it) } ?: "", keps.satelliteCount,
+                                )
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )

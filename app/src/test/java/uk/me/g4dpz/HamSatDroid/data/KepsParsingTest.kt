@@ -208,9 +208,188 @@ class KepsParsingTest {
     }
 
     @Test
+    fun tleParserDecodesAlpha5SixDigitCatalogueNumbers() {
+        val text = """
+            BY70-4
+            1 A0469U 26195E   26342.08455382  .00005137  00000-0  31610-3 0  9994
+            2 A0469  97.5277  54.1093 0010701 272.5894  87.4110 15.10407553 15846
+            AO-130
+            1 A1095U 26227CH  26342.18455259  .00019211  00000-0  91808-3 0  9993
+            2 A1095  97.4407  50.5887 0003328 235.7368 124.3551 15.19055267 10239
+            AO-129
+            1 A1098U 26227CL  26342.14287589  .00012156  00000-0  59950-3 0  9994
+            2 A1098  97.4405  50.4921 0003670 232.9529 127.1370 15.18060126 10224
+        """.trimIndent()
+        val parsed = TleTextParser.parse(text)
+        assertEquals(0, parsed.skipped)
+        assertEquals(listOf(100469, 101095, 101098), parsed.elements.map { it.catnum })
+        assertEquals(listOf("BY70-4", "AO-130", "AO-129"), parsed.elements.map { it.name })
+
+        // Verify the decoded Alpha-5 TLE propagates cleanly
+        val sat = SatelliteFactory.createSatellite(TLE.fromElements(parsed.elements.last()))
+        val pos = sat.getPosition(GroundStationPosition(52.0, -1.0, 0.0), Date(1_796_740_000_000L))
+        assertTrue(pos.altitude > 100.0 && pos.altitude < 2000.0)
+    }
+
+    @Test
+    fun parseCatalogueNumberCoversClassicAndAlpha5Boundaries() {
+        assertEquals(7530, TLE.parseCatalogueNumber("07530"))
+        assertEquals(7530, TLE.parseCatalogueNumber(" 7530"))
+        assertEquals(99999, TLE.parseCatalogueNumber("99999"))
+        assertEquals(100000, TLE.parseCatalogueNumber("A0000"))
+        assertEquals(100469, TLE.parseCatalogueNumber("A0469"))
+        assertEquals(179999, TLE.parseCatalogueNumber("H9999"))
+        assertEquals(180000, TLE.parseCatalogueNumber("J0000"))
+        assertEquals(229999, TLE.parseCatalogueNumber("N9999"))
+        assertEquals(230000, TLE.parseCatalogueNumber("P0000"))
+        assertEquals(339999, TLE.parseCatalogueNumber("Z9999"))
+    }
+
+    @Test
+    fun parseCatalogueNumberRejectsInvalidAlpha5Values() {
+        for (bad in listOf("", "   ", "I0000", "O0000", "a0469", "A123", "A12345", "A123X", "-1234")) {
+            try {
+                TLE.parseCatalogueNumber(bad)
+                fail("expected IllegalArgumentException for '$bad'")
+            } catch (expected: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
     fun tleParserGivesNothingForCelestrakErrorText() {
         assertEquals(0, TleTextParser.parse("Invalid query: \"GROUP=noaa&FORMAT=tle\" (GROUP=noaa not found)").elements.size)
         assertEquals(0, TleTextParser.parse("").elements.size)
+    }
+
+    @Test
+    fun parsesRecordedAmsatGpFixtureWithNullRecordIsolationAndAmsatNames() {
+        val parsed = OmmJsonParser.parse(resource("amsat_gp_sample.json"))
+        assertEquals(KepsFormat.OMM_JSON, parsed.detectedFormat)
+        assertEquals(7, parsed.elements.size)
+        assertEquals(1, parsed.skipped)
+        assertEquals(1, parsed.rejected.size)
+        assertEquals("HYDRA-W", parsed.rejected.single().name)
+
+        // AMSAT_NAME is preferred over generic OBJECT_NAME ("OBJECT G")
+        val umka = parsed.elements.first { it.catnum == 57172 }
+        assertEquals("UmKA 1 (RS40S)", umka.name)
+        assertEquals("2023-091G", umka.objectId)
+        assertEquals(0, umka.ephemerisType)
+        assertEquals("U", umka.classificationType)
+
+        // 6-digit NORAD ID from AMSAT GP
+        val so131 = parsed.elements.first { it.catnum == 101101 }
+        assertEquals("SO-131", so131.name)
+    }
+
+    @Test
+    fun autoParserDetectsJsonGpAndAlpha5TleAndRejectsGarbage() {
+        val jsonParsed = KepsAutoParser.parse("\uFEFF" + resource("amsat_gp_sample.json"))
+        assertEquals(KepsFormat.OMM_JSON, jsonParsed.detectedFormat)
+        assertEquals(7, jsonParsed.elements.size)
+
+        val tleParsed = KepsAutoParser.parse(resource("oscarwatch_tle_sample.txt"))
+        assertEquals(KepsFormat.TLE_TEXT, tleParsed.detectedFormat)
+        assertEquals(14, tleParsed.elements.size)
+        assertEquals(0, tleParsed.skipped)
+        assertEquals("1974-089B", tleParsed.elements.first { it.catnum == 7530 }.objectId)
+        assertTrue(tleParsed.elements.any { it.catnum == 101098 && it.name == "AO-129" })
+
+        for (bad in listOf("", "   ", "<html>502 Bad Gateway</html>", "{\"error\":\"rate limit\"}", "No GP data found")) {
+            try {
+                KepsAutoParser.parse(bad)
+                fail("expected InvalidKepsException for '$bad'")
+            } catch (expected: InvalidKepsException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun ommJsonAcceptsNumericStringsAndNineDigitCatalogueNumbers() {
+        val json = """[
+          {
+            "OBJECT_NAME": "NINE-DIGIT",
+            "OBJECT_ID": "2026-999A",
+            "NORAD_CAT_ID": "999999999",
+            "EPOCH": "2026-12-08T12:00:00.500Z",
+            "MEAN_MOTION": "15.12345678",
+            "ECCENTRICITY": "0.0012345",
+            "INCLINATION": "97.5",
+            "RA_OF_ASC_NODE": "120.25",
+            "ARG_OF_PERICENTER": "45.5",
+            "MEAN_ANOMALY": "314.5",
+            "BSTAR": "1.5e-4",
+            "MEAN_MOTION_DOT": "2.5e-5",
+            "MEAN_MOTION_DDOT": "0",
+            "EPHEMERIS_TYPE": "0",
+            "CLASSIFICATION_TYPE": "U",
+            "ELEMENT_SET_NO": "999",
+            "REV_AT_EPOCH": "42",
+            "MEAN_ELEMENT_THEORY": "SGP4",
+            "UNKNOWN_FUTURE_FIELD": {"nested": true}
+          },
+          {
+            "OBJECT_NAME": "TEN-DIGIT-TOO-BIG",
+            "NORAD_CAT_ID": 1000000000,
+            "EPOCH": "2026-12-08T12:00:00Z",
+            "MEAN_MOTION": 15.0,
+            "ECCENTRICITY": 0.001,
+            "INCLINATION": 97.5,
+            "RA_OF_ASC_NODE": 10.0,
+            "ARG_OF_PERICENTER": 20.0,
+            "MEAN_ANOMALY": 30.0
+          },
+          {
+            "OBJECT_NAME": "UNSUPPORTED-THEORY",
+            "NORAD_CAT_ID": 55555,
+            "EPOCH": "2026-12-08T12:00:00Z",
+            "MEAN_MOTION": 15.0,
+            "ECCENTRICITY": 0.001,
+            "INCLINATION": 97.5,
+            "RA_OF_ASC_NODE": 10.0,
+            "ARG_OF_PERICENTER": 20.0,
+            "MEAN_ANOMALY": 30.0,
+            "MEAN_ELEMENT_THEORY": "DSST"
+          },
+          {
+            "OBJECT_NAME": "BAD-EPHEMERIS-TYPE",
+            "NORAD_CAT_ID": 55556,
+            "EPOCH": "2026-12-08T12:00:00Z",
+            "MEAN_MOTION": 15.0,
+            "ECCENTRICITY": 0.001,
+            "INCLINATION": 97.5,
+            "RA_OF_ASC_NODE": 10.0,
+            "ARG_OF_PERICENTER": 20.0,
+            "MEAN_ANOMALY": 30.0,
+            "EPHEMERIS_TYPE": 2
+          },
+          {
+            "OBJECT_NAME": "BAD-INCLINATION",
+            "NORAD_CAT_ID": 55557,
+            "EPOCH": "2026-12-08T12:00:00Z",
+            "MEAN_MOTION": 15.0,
+            "ECCENTRICITY": 0.001,
+            "INCLINATION": 185.0,
+            "RA_OF_ASC_NODE": 10.0,
+            "ARG_OF_PERICENTER": 20.0,
+            "MEAN_ANOMALY": 30.0
+          }
+        ]"""
+        val parsed = OmmJsonParser.parse(json)
+        assertEquals(1, parsed.elements.size)
+        assertEquals(4, parsed.skipped)
+        assertEquals(4, parsed.rejected.size)
+
+        val e = parsed.elements.single()
+        assertEquals(999_999_999, e.catnum)
+        assertEquals("NINE-DIGIT", e.name)
+        assertEquals("2026-999A", e.objectId)
+        assertEquals(15.12345678, e.meanMotion, 1e-12)
+        assertEquals(1.5e-4, e.bstar, 1e-12)
+        assertEquals(42, e.revAtEpoch)
     }
 
     @Test

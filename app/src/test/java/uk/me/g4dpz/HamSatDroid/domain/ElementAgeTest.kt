@@ -38,10 +38,10 @@ class ElementAgeTest {
     }
 
     @Test
-    fun `thirty days old is not stale, thirty one is`() {
+    fun `seven days old is not stale, eight is`() {
         val epoch = millis("2026-10-01T00:00:00Z")
-        assertNull(ElementAge.staleDays(epoch, millis("2026-10-31T00:00:00Z")))
-        assertEquals(31, ElementAge.staleDays(epoch, millis("2026-11-01T00:00:00Z")))
+        assertNull(ElementAge.staleDays(epoch, millis("2026-10-08T00:00:00Z")))
+        assertEquals(8, ElementAge.staleDays(epoch, millis("2026-10-09T00:00:00Z")))
     }
 
     @Test

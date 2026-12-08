@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.domain
 
+import uk.me.g4dpz.satellite.OrbitalElements
 import uk.me.g4dpz.satellite.TLE
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -12,7 +13,7 @@ import java.time.ZoneOffset
 object ElementAge {
 
     /** Elements older than this many days get a warning. */
-    const val STALE_AFTER_DAYS = 30
+    const val STALE_AFTER_DAYS = 7
 
     private const val MILLIS_PER_DAY = 86_400_000.0
 
@@ -27,6 +28,8 @@ object ElementAge {
     }
 
     fun epochMillis(tle: TLE): Long = epochMillis(tle.year, tle.refepoch)
+
+    fun epochMillis(elements: OrbitalElements): Long = elements.epochMillis()
 
     /** Whole days from the epoch to [nowMillis] (negative if the epoch is in the future). */
     fun ageDays(epochMillis: Long, nowMillis: Long): Int = Math.floorDiv(nowMillis - epochMillis, 86_400_000L).toInt()

@@ -42,7 +42,9 @@ class KepsSourceTest {
             "AMATEUR_AMSAT", "AMATEUR_CELESTRAK", "WEATHER_CELESTRAK",
             "CUBESAT_CELESTRAK", "RESOURCES_CELESTRAK", "NEW_CELESTRAK"
         )
-        assertEquals(legacy.toSet(), KepsSource.entries.map { it.key }.toSet())
+        val keys = KepsSource.entries.map { it.key }.toSet()
+        assertTrue("Legacy keys must stay stable", keys.containsAll(legacy))
+        assertTrue(keys.contains("AMATEUR_OSCARWATCH"))
     }
 
     @Test
@@ -72,6 +74,12 @@ class KepsSourceTest {
     @Test
     fun amsatIsTleText() {
         assertEquals(KepsFormat.TLE_TEXT, KepsSource.AMATEUR_AMSAT.format)
+    }
+
+    @Test
+    fun oscarwatchUsesAutoFormatDetection() {
+        assertEquals("https://tle.oscarwatch.org/", KepsSource.AMATEUR_OSCARWATCH.url)
+        assertEquals(KepsFormat.AUTO, KepsSource.AMATEUR_OSCARWATCH.format)
     }
 
     @Test

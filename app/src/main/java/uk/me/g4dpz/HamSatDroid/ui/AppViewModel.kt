@@ -22,16 +22,21 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository
 import uk.me.g4dpz.HamSatDroid.data.DownloadOutcome
 import uk.me.g4dpz.HamSatDroid.data.KepsRepository
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
+import uk.me.g4dpz.HamSatDroid.data.KepsStatus
 import uk.me.g4dpz.HamSatDroid.data.LoadedKeps
 import uk.me.g4dpz.HamSatDroid.data.LocationText
+import uk.me.g4dpz.HamSatDroid.data.MultiProviderRefreshResult
 import uk.me.g4dpz.HamSatDroid.data.PassStore
+import uk.me.g4dpz.HamSatDroid.data.ProviderStatus
 import uk.me.g4dpz.HamSatDroid.data.RefreshResult
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
 import uk.me.g4dpz.HamSatDroid.data.StoredPass
 import uk.me.g4dpz.HamSatDroid.data.StoredPasses
+import uk.me.g4dpz.HamSatDroid.domain.AggregatedCatalogue
 import uk.me.g4dpz.HamSatDroid.domain.CalcResult
 import uk.me.g4dpz.HamSatDroid.domain.CatnumList
 import uk.me.g4dpz.HamSatDroid.domain.ElementAge
@@ -76,6 +81,7 @@ class AppViewModel(
      */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mergedCalculator: MergedPassCalculator = MergedPassCalculator(calculator, workDispatcher),
+    private val aggregatedKeps: AggregatedKepsRepository? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -148,6 +154,35 @@ class AppViewModel(
         // without a download (each source keeps its own copy). A download that follows reloads again when it arrives.
         viewModelScope.launch(ioDispatcher) {
             settings.kepsSource.state.drop(1).collect { reload(currentSelection()) }
+        }
+        // Multi-source config changes (enabling/disabling providers, priority order, aggregation strategy) re-aggregate
+        // immediately from cached provider data (FR-036). Only newly enabled providers without a cache trigger a
+        // background fetch, and only when automatic updates are enabled.
+        if (aggregatedKeps != null) {
+            viewModelScope.launch(ioDispatcher) {
+                var previousEnabled = settings.enabledProviders.value
+                combine(
+                    settings.enabledProviders.state,
+                    settings.providerPriority.state,
+                    settings.aggregationStrategy.state,
+                ) { enabled, priority, strategy -> Triple(enabled, priority, strategy) }
+                    .drop(1)
+                    .collect { (enabled, _, _) ->
+                        val newlyEnabled = enabled.filter { it !in previousEnabled }
+                        previousEnabled = enabled
+                        aggregatedKeps.reaggregate(allowEpochRegression = true)
+                        reload(currentSelection())
+                        if (newlyEnabled.isNotEmpty() && settings.kepsUpdateInterval.value.isAutomatic) {
+                            val missingCache = newlyEnabled.any { id ->
+                                val cache = aggregatedKeps.loadProviderCache(id)
+                                cache == null || cache.elements.isEmpty()
+                            }
+                            if (missingCache) {
+                                refreshAggregatedNow(userRequested = false)
+                            }
+                        }
+                    }
+            }
         }
         // The minimum elevation is shared with the All satellites screen, so it can change from either. For "next pass
         // only" the result depends on it, so a result on screen, or one being calculated, is calculated again, keeping
@@ -583,16 +618,66 @@ class AppViewModel(
         viewModelScope.launch(ioDispatcher) { refreshKepsNow(source, userRequested) }
     }
 
+    /** Refreshes all enabled multi-source providers (or falls back to single-source when aggregation is not wired). */
+    fun refreshAllKeps(userRequested: Boolean = true) {
+        if (aggregatedKeps != null) {
+            viewModelScope.launch(ioDispatcher) { refreshAggregatedNow(userRequested) }
+        } else {
+            refreshKeps(settings.kepsSource.value, userRequested)
+        }
+    }
+
     /** Call when the screen becomes visible: picks up elements a background update has stored meanwhile. */
     fun onStart() {
         viewModelScope.launch(ioDispatcher) {
-            val modified = keps.lastModifiedMillis()
+            val modified = currentKepsModified()
             // At start-up this can run before the first load has set the selection, so fall back to the saved one
             // (otherwise the first satellite in the list would replace it)
             val preferred = _state.value.selectedCatnum
                 ?: settings.selectedCatnum.value.takeIf { it > 0 } ?: CatnumList.ISS
             if (modified != null && modified != kepsModified) reload(preferred)
         }
+    }
+
+    private fun currentKepsModified(): Long? =
+        aggregatedKeps?.lastModifiedMillis() ?: keps.lastModifiedMillis()
+
+    private fun refreshAggregatedNow(userRequested: Boolean) {
+        val repo = aggregatedKeps ?: return
+        _state.update { it.copy(downloadingKeps = true) }
+        try {
+            when (val result = repo.refresh(respectPermanentBackoff = !userRequested)) {
+                is MultiProviderRefreshResult.Completed -> {
+                    val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
+                    reload(preferred)
+                    _events.trySend(
+                        UiEvent.AggregatedKepsUpdated(
+                            totalCount = result.catalogue.satellites.size,
+                            providerResults = result.providerResults,
+                            commonCount = result.catalogue.stats.commonToAllEnabled,
+                            anyProviderFailed = result.anyProviderFailed,
+                        )
+                    )
+                }
+                is MultiProviderRefreshResult.AllFailed -> if (userRequested) {
+                    val reason = result.persistenceError
+                        ?: result.providerResults.mapNotNull { it.error }.distinct().joinToString("; ")
+                            .ifEmpty { "All orbital data providers failed" }
+                    _events.trySend(UiEvent.KepsFailed(reason))
+                }
+            }
+        } finally {
+            val lastFailure = latestProviderFailure(repo)
+            _state.update { it.copy(downloadingKeps = false, keps = it.keps?.copy(lastFailure = lastFailure)) }
+        }
+    }
+
+    private fun latestProviderFailure(repo: AggregatedKepsRepository): KepsStatus.Failure? {
+        val failed = repo.loadProviderCaches().values
+            .filter { it.lastStatus == ProviderStatus.FAILED && it.lastError != null && it.lastAttemptMillis != null }
+            .maxByOrNull { it.lastAttemptMillis!! }
+            ?: return null
+        return KepsStatus.Failure(failed.providerId, failed.lastAttemptMillis!!, failed.lastError!!)
     }
 
     private fun refreshKepsNow(source: KepsSource, userRequested: Boolean) {
@@ -621,7 +706,7 @@ class AppViewModel(
                     val reason = when (val o = result.outcome) {
                         is DownloadOutcome.Transient -> o.reason
                         is DownloadOutcome.Permanent -> o.reason
-                        DownloadOutcome.Success -> ""
+                        DownloadOutcome.Success, DownloadOutcome.NotModified -> ""
                     }
                     _events.trySend(UiEvent.KepsFailed(reason))
                 }
@@ -679,10 +764,13 @@ class AppViewModel(
             } }
         }
 
-        // Until the first successful download only the elements shipped with the app are available, so fetch once
-        // without being asked. Only when the user allows automatic downloads: with the setting off every launch
-        // would otherwise try the network (a failed connection does not start the two-hour wait).
-        if (loaded.isBundled && settings.autoKepsRefresh.value) {
+        // Until the first successful download only the elements shipped with the app (or a pre-aggregation cache) are
+        // available, so fetch once when automatic updates are enabled.
+        if (aggregatedKeps != null) {
+            if (aggregatedKeps.loadCatalogue() == null && settings.kepsUpdateInterval.value.isAutomatic) {
+                refreshAggregatedNow(userRequested = false)
+            }
+        } else if (loaded.isBundled && settings.autoKepsRefresh.value) {
             refreshKepsNow(settings.kepsSource.value, userRequested = false)
         }
     }
@@ -696,10 +784,60 @@ class AppViewModel(
      * can be asked for at the same moment, and each reads the files afresh, so whichever runs last shows the latest.
      */
     private fun loadAndApply(preferred: Int?): LoadedKeps = synchronized(reloadLock) {
+        val catalogue = aggregatedKeps?.loadCatalogue()
+        if (catalogue != null) {
+            val tles = catalogue.satellites.mapNotNull { sat ->
+                runCatching { TLE.fromElements(sat.elements) }.getOrNull()
+            }
+            if (tles.isNotEmpty()) {
+                kepsModified = aggregatedKeps.lastModifiedMillis()
+                applyAggregated(catalogue, tles, preferred)
+                return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
+            }
+        }
         val loaded = keps.load()
-        kepsModified = keps.lastModifiedMillis()
+        kepsModified = currentKepsModified()
         apply(loaded, preferred)
         loaded
+    }
+
+    private fun applyAggregated(catalogue: AggregatedCatalogue, tles: List<TLE>, preferred: Int?) {
+        viewModelScope.launch { onDataChanged() }
+        // Keep the first record per catnum (matching firstOrNull semantics) for O(1) lookups.
+        val index = LinkedHashMap<Int, TLE>(tles.size)
+        for (tle in tles) index.putIfAbsent(tle.catnum, tle)
+        tlesByCatnum = index
+        _tles.value = tles
+        val items = catalogue.satellites
+            .map { sat ->
+                SatelliteItem(
+                    catnum = sat.elements.catnum,
+                    name = sat.elements.name,
+                    epochMillis = sat.epochMillis,
+                    providerId = sat.selectedProviderId,
+                )
+            }
+            .sortedWith(SatelliteOrder.byName { it.name })
+        val selected = items.firstOrNull { it.catnum == preferred }?.catnum ?: items.firstOrNull()?.catnum
+        val stale = if (_state.value.mode == PassesMode.MINE) mergedStaleNow() else _state.value.staleSatellites
+        val lastFailure = aggregatedKeps?.let(::latestProviderFailure)
+        _state.update {
+            it.copy(
+                staleSatellites = stale,
+                loading = false,
+                satellites = items,
+                selectedCatnum = selected,
+                keps = KepsInfo(
+                    source = SOURCE_AGGREGATED,
+                    fetchedAtMillis = catalogue.aggregatedAtMillis,
+                    isBundled = false,
+                    satelliteCount = items.size,
+                    lastFailure = lastFailure,
+                    enabledProviders = catalogue.enabledProviderIds,
+                    commonCount = catalogue.stats.commonToAllEnabled,
+                ),
+            )
+        }
     }
 
 
@@ -765,5 +903,6 @@ class AppViewModel(
     private companion object {
         /** How far ahead the "no passes found" message says it looked (as in the original app). */
         const val NO_PASS_SEARCH_HOURS = 24
+        const val SOURCE_AGGREGATED = "AGGREGATED"
     }
 }

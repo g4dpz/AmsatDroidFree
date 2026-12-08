@@ -55,13 +55,13 @@ open class HamSatDroidApp : Application() {
         val scheduler = KepsScheduler(this)
         // A StateFlow delivers the current value first (applied at start-up) and then every change.
         scope.launch {
-            settings.autoKepsRefresh.state.collect { enabled -> scheduler.apply(enabled) }
+            settings.kepsUpdateInterval.state.collect { interval -> scheduler.apply(interval) }
         }
         scope.launch {
             reloadTransponderDatabase()
             // When automatic refresh is on, also sync the published copy (the minimum-interval rule makes this cheap
             // when it ran recently) and pick up the result.
-            if (settings.autoKepsRefresh.value &&
+            if (settings.kepsUpdateInterval.value.isAutomatic &&
                 createTransponderDatabaseRepository(this@HamSatDroidApp).sync() is TransponderSyncResult.Updated
             ) {
                 reloadTransponderDatabase()

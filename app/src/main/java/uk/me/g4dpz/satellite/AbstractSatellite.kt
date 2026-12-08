@@ -211,6 +211,11 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         satPos.copy(getPosition(qth, time))
     }
 
+    /** Returns the ECI position (km) and velocity (km/s) from the most recent [getPosition] call, for tests. */
+    @Synchronized
+    internal fun lastEciPositionVelocityKm(): Pair<DoubleArray, DoubleArray> =
+        doubleArrayOf(position.x, position.y, position.z) to doubleArrayOf(velocity.x, velocity.y, velocity.z)
+
     private fun calculateObs(
         julianUTC: Double,
         positionVector: Vector4,

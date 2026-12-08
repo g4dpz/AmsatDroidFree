@@ -52,17 +52,26 @@ class AppViewModelTest {
     // 2010-01-29 00:00 UTC, close to the epochs of the bundled keps, so passes are found
     private val now = 1264723200000L
 
+    // 2026-11-05 00:00 UTC, matching the epochs of celestrak_amateur_sample.json
+    private val downloadNow = Instant.parse("2026-11-05T00:00:00Z").toEpochMilli()
+
     private val bundledTle get() = File("src/main/res/raw/nasabare.txt").readText()
     private val celestrakJson get() =
         javaClass.classLoader!!.getResourceAsStream("celestrak_amateur_sample.json")!!.bufferedReader().use { it.readText() }
+
+    private fun activeBundledCount(atMillis: Long): Int =
+        uk.me.g4dpz.HamSatDroid.data.TleTextParser.parse(bundledTle).elements.count {
+            uk.me.g4dpz.HamSatDroid.domain.OrbitalElementValidator.validate(it, atMillis) is
+                uk.me.g4dpz.HamSatDroid.domain.ValidationOutcome.Valid
+        }
 
     private fun files() = FileStore(File(tmp.root, "data"))
     private fun keps(clock: () -> Long = { now }) =
         KepsRepository(files(), downloader, { bundledTle }, clock, { settings.kepsSource.value })
     private fun passStore() = PassStore(files())
 
-    private fun viewModel(calculator: PassCalculator = PassCalculator()) =
-        AppViewModel(keps(), passStore(), settings, calculator, { now }, dispatcher, ioDispatcher = dispatcher)
+    private fun viewModel(calculator: PassCalculator = PassCalculator(), clock: () -> Long = { now }) =
+        AppViewModel(keps(clock), passStore(), settings, calculator, clock, dispatcher, ioDispatcher = dispatcher)
 
     @Before
     fun setUp() {
@@ -103,7 +112,7 @@ class AppViewModelTest {
         // is not the same as falling back to the first satellite.
         settings.selectedCatnum.value = 27607
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
 
         val s = vm.state.value
         assertEquals(8, s.satellites.size)
@@ -121,12 +130,12 @@ class AppViewModelTest {
     fun theFirstRunDownloadRespectsTheAutomaticRefreshSetting() {
         settings.autoKepsRefresh.value = false
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
         assertTrue(vm.state.value.keps!!.isBundled)
         assertTrue("no download may be attempted with automatic refresh off", downloader.requested.isEmpty())
 
         settings.autoKepsRefresh.value = true
-        val vm2 = viewModel()
+        val vm2 = viewModel(clock = { downloadNow })
         assertFalse(vm2.state.value.keps!!.isBundled)
         assertEquals(1, downloader.requested.size)
     }
@@ -589,12 +598,12 @@ class AppViewModelTest {
     @Test
     fun aSecondManualDownloadInsideTwoHoursIsReportedAsTooSoon() = runTest {
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
         assertEquals(UiEvent.KepsUpdated(8), withTimeout(1000) { vm.events.first() })
         vm.refreshKeps(KepsSource.AMATEUR_CELESTRAK)
         val event = withTimeout(1000) { vm.events.first() } as UiEvent.KepsTooSoon
-        assertEquals(now, event.lastSuccessMillis)
-        assertEquals(now + 2 * 3600_000, event.nextAllowedAtMillis)
+        assertEquals(downloadNow, event.lastSuccessMillis)
+        assertEquals(downloadNow + 2 * 3600_000, event.nextAllowedAtMillis)
         assertEquals(1, downloader.requested.size)
     }
 
@@ -602,16 +611,17 @@ class AppViewModelTest {
     fun choosingAnotherSourceAndGoingBackKeepsBothListsAndNeedsNoSecondDownload() = runTest {
         // The tester's report: amateur downloaded, then another set, then back to amateur inside the two hours. The
         // amateur list used to be gone and could not be downloaded again, so it was out of reach for two hours.
+        val expectedAmsatCount = activeBundledCount(downloadNow)
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel() // the first automatic download: Celestrak amateur
+        val vm = viewModel(clock = { downloadNow }) // the first automatic download: Celestrak amateur
         assertEquals(8, vm.state.value.satellites.size)
         assertEquals(UiEvent.KepsUpdated(8), withTimeout(1000) { vm.events.first() })
 
         downloader.next = { DownloadResponse(200, bundledTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
-        assertEquals(60, vm.state.value.satellites.size)
+        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
         assertEquals("AMATEUR_AMSAT", vm.state.value.keps!!.source)
-        assertEquals(UiEvent.KepsUpdated(60), withTimeout(1000) { vm.events.first() })
+        assertEquals(UiEvent.KepsUpdated(expectedAmsatCount), withTimeout(1000) { vm.events.first() })
 
         vm.refreshKeps(KepsSource.AMATEUR_CELESTRAK) // inside its two hours
         assertEquals(8, vm.state.value.satellites.size)
@@ -619,21 +629,22 @@ class AppViewModelTest {
         assertEquals(KepsSource.AMATEUR_CELESTRAK, settings.kepsSource.value)
         val event = withTimeout(1000) { vm.events.first() } as UiEvent.KepsTooSoon
         assertEquals(KepsSource.AMATEUR_CELESTRAK, event.source)
-        assertEquals(now, event.lastSuccessMillis)
+        assertEquals(downloadNow, event.lastSuccessMillis)
         assertEquals(2, downloader.requested.size) // no third request
 
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT) // and forward again, also with no request
-        assertEquals(60, vm.state.value.satellites.size)
+        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size)
     }
 
     @Test
     fun changingTheSourceInSettingsShowsItsStoredCopyWithoutAnyDownload() = runTest {
+        val expectedAmsatCount = activeBundledCount(downloadNow)
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
         downloader.next = { DownloadResponse(200, bundledTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
-        assertEquals(60, vm.state.value.satellites.size)
+        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size)
 
         // What the Settings screen does: it only stores the choice
@@ -642,13 +653,13 @@ class AppViewModelTest {
         assertEquals("AMATEUR_CELESTRAK", vm.state.value.keps!!.source)
 
         settings.kepsSource.value = KepsSource.AMATEUR_AMSAT
-        assertEquals(60, vm.state.value.satellites.size)
+        assertEquals(expectedAmsatCount, vm.state.value.satellites.size)
         assertEquals(2, downloader.requested.size) // no request at all
     }
 
     @Test
     fun theChosenSourcesStoredCopyIsShownBeforeTheDownloadFinishes() = runTest {
-        var now = 1264723200000L
+        var now = downloadNow
         val repo = KepsRepository(files(), downloader, { bundledTle }, { now }, { settings.kepsSource.value })
         downloader.next = { DownloadResponse(200, celestrakJson) }
         val vm = AppViewModel(repo, passStore(), settings, PassCalculator(), { now }, dispatcher, ioDispatcher = dispatcher)
@@ -673,7 +684,7 @@ class AppViewModelTest {
     @Test
     fun aFailedDownloadOfAnotherSourceLeavesTheCurrentListShowing() = runTest {
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
         assertEquals(8, vm.state.value.satellites.size)
 
         downloader.next = { DownloadResponse(403, "refused") }
@@ -686,7 +697,7 @@ class AppViewModelTest {
     fun theSelectedSatelliteSurvivesSwitchingToASourceThatHasIt() = runTest {
         settings.selectedCatnum.value = 27607 // SO-50 is in the amateur download and in the AMSAT list
         downloader.next = { DownloadResponse(200, celestrakJson) }
-        val vm = viewModel()
+        val vm = viewModel(clock = { downloadNow })
         assertEquals(27607, vm.state.value.selectedCatnum)
         downloader.next = { DownloadResponse(200, bundledTle) }
         vm.refreshKeps(KepsSource.AMATEUR_AMSAT)
@@ -706,13 +717,13 @@ class AppViewModelTest {
     @Test
     fun onStartPicksUpElementsStoredByABackgroundUpdate() {
         settings.selectedCatnum.value = 27607 // not the first satellite in either list
-        val vm = viewModel() // bundled, download fails
+        val vm = viewModel(clock = { downloadNow }) // bundled, download fails
         assertEquals(60, vm.state.value.satellites.size)
         assertEquals(27607, vm.state.value.selectedCatnum)
 
         // The background worker has its own repository over the same files.
         val worker = FakeDownloader().apply { next = { DownloadResponse(200, celestrakJson) } }
-        val result = KepsRepository(files(), worker, { bundledTle }, { now }).refresh(KepsSource.AMATEUR_CELESTRAK)
+        val result = KepsRepository(files(), worker, { bundledTle }, { downloadNow }).refresh(KepsSource.AMATEUR_CELESTRAK)
         assertTrue(result is uk.me.g4dpz.HamSatDroid.data.RefreshResult.Updated)
 
         vm.onStart()
@@ -724,10 +735,10 @@ class AppViewModelTest {
 
     @Test
     fun onStartKeepsTheIssWhenNothingWasSaved() {
-        val vm = viewModel() // nothing saved: the ISS is selected from the bundled elements
+        val vm = viewModel(clock = { downloadNow }) // nothing saved: the ISS is selected from the bundled elements
         assertEquals(25544, vm.state.value.selectedCatnum)
         val worker = FakeDownloader().apply { next = { DownloadResponse(200, celestrakJson) } }
-        KepsRepository(files(), worker, { bundledTle }, { now }).refresh(KepsSource.AMATEUR_CELESTRAK)
+        KepsRepository(files(), worker, { bundledTle }, { downloadNow }).refresh(KepsSource.AMATEUR_CELESTRAK)
         vm.onStart()
         assertEquals(8, vm.state.value.satellites.size)
         assertEquals(25544, vm.state.value.selectedCatnum)
@@ -1066,5 +1077,102 @@ class AppViewModelTest {
         calc.during = { vm.setStartTime(Instant.ofEpochMilli(now + 40L * 86_400_000L)) }
         vm.calculate() // calculated from now, finishing after the start was moved forty days on
         assertTrue("the warning for the new start time stays", vm.state.value.staleSatellites.isNotEmpty())
+    }
+
+    // ---- multi-source config fetch & backoff ----
+
+    @Test
+    fun strategyPriorityAndManualProviderEnableNeverTriggerDownloads() {
+        val downloadCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val owTle = javaClass.classLoader!!.getResourceAsStream("oscarwatch_tle_sample.txt")!!.bufferedReader().use { it.readText() }
+        val amsatJson = javaClass.classLoader!!.getResourceAsStream("amsat_gp_sample.json")!!.bufferedReader().use { it.readText() }
+        val testNow = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val multiDownloader = object : uk.me.g4dpz.HamSatDroid.data.KepsDownloader {
+            override fun download(url: String) = downloadConditional(url, null, null)
+            override fun downloadConditional(url: String, ifNoneMatch: String?, ifModifiedSince: String?): DownloadResponse {
+                downloadCalls.incrementAndGet()
+                return when (url) {
+                    uk.me.g4dpz.HamSatDroid.data.DefaultProviders.DEFAULT_OSCARWATCH_URL -> DownloadResponse(200, owTle)
+                    uk.me.g4dpz.HamSatDroid.data.DefaultProviders.DEFAULT_AMSAT_GP_URL -> DownloadResponse(200, amsatJson)
+                    else -> DownloadResponse(404, "Not found")
+                }
+            }
+        }
+        settings.kepsUpdateInterval.value = uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval.MANUAL
+        settings.enabledProviders.value = listOf(uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH)
+        val aggRepo = uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository(
+            files = FileStore(File(tmp.root, "agg-manual")),
+            providers = {
+                uk.me.g4dpz.HamSatDroid.data.DefaultProviders.defaults().map {
+                    uk.me.g4dpz.HamSatDroid.data.HttpOrbitalDataProvider(it, multiDownloader)
+                }
+            },
+            config = { settings.aggregationConfig() },
+            clock = { testNow },
+        )
+        // Seed only OscarWatch cache, leaving AMSAT uncached.
+        assertTrue(aggRepo.refresh() is uk.me.g4dpz.HamSatDroid.data.MultiProviderRefreshResult.Completed)
+        downloadCalls.set(0)
+
+        val vm = AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals(0, downloadCalls.get())
+
+        // Changing strategy or priority must only reaggregate, never download.
+        settings.aggregationStrategy.value = uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY
+        settings.providerPriority.value = listOf(
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.AMSAT_GP,
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH,
+        )
+        assertEquals(0, downloadCalls.get())
+
+        // Enabling an uncached provider in MANUAL mode must also NOT trigger a network download.
+        settings.enabledProviders.value = listOf(
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.OSCARWATCH,
+            uk.me.g4dpz.HamSatDroid.data.ProviderIds.AMSAT_GP,
+        )
+        assertEquals(0, downloadCalls.get())
+        assertTrue(vm.state.value.satellites.isNotEmpty())
+    }
+
+    @Test
+    fun automaticStartupRefreshRespectsPermanentFailureBackoff() {
+        val downloadCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        var testNow = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val refusingDownloader = object : uk.me.g4dpz.HamSatDroid.data.KepsDownloader {
+            override fun download(url: String) = downloadConditional(url, null, null)
+            override fun downloadConditional(url: String, ifNoneMatch: String?, ifModifiedSince: String?): DownloadResponse {
+                downloadCalls.incrementAndGet()
+                return DownloadResponse(403, "Forbidden")
+            }
+        }
+        settings.kepsUpdateInterval.value = uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval.EVERY_12_HOURS
+        val aggRepo = uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository(
+            files = FileStore(File(tmp.root, "agg-backoff")),
+            providers = {
+                uk.me.g4dpz.HamSatDroid.data.DefaultProviders.defaults().map {
+                    uk.me.g4dpz.HamSatDroid.data.HttpOrbitalDataProvider(it, refusingDownloader)
+                }
+            },
+            config = { settings.aggregationConfig() },
+            clock = { testNow },
+        )
+
+        // First launch: both providers return 403 (permanent) and no aggregate exists.
+        AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals(2, downloadCalls.get())
+
+        // Second launch 10 minutes later: automatic startup refresh must respect permanent backoff (0 network calls).
+        testNow += 10 * 60_000L
+        AppViewModel(
+            keps(), passStore(), settings, PassCalculator(), { testNow }, dispatcher,
+            ioDispatcher = dispatcher, aggregatedKeps = aggRepo,
+        )
+        assertEquals("Automatic startup refresh must not hammer permanently refused providers", 2, downloadCalls.get())
     }
 }

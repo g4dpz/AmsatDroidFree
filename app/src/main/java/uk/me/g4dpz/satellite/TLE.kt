@@ -181,7 +181,7 @@ class TLE : Serializable {
         val l1 = tle[1]!!
         val l2 = tle[2]!!
 
-        catnum = l1.substring(2, 7).trim().toInt()
+        catnum = parseCatalogueNumber(l1.substring(2, 7))
         name = name0.trim()
         setnum = l1.substring(64, 68).trim().toInt()
         year = l1.substring(18, 20).trim().toInt()
@@ -259,8 +259,37 @@ class TLE : Serializable {
         private const val CK2 = 5.413079E-4
 
         /**
+         * Decodes the 5-character catalogue number field from TLE line 1 (columns 3–7).
+         *
+         * Supports both classic 5-digit numbers (`00001`–`99999`) and Space-Track/CelesTrak Alpha-5 encoding for
+         * catalogue numbers `100000`–`339999` (`A`–`Z` omitting `I` and `O` in the leading position, followed by four
+         * digits).
+         *
+         * @throws IllegalArgumentException if [raw] is neither a valid classic number nor valid Alpha-5
+         */
+        @JvmStatic
+        @Throws(IllegalArgumentException::class)
+        fun parseCatalogueNumber(raw: String): Int {
+            val s = raw.trim()
+            require(s.isNotEmpty()) { "Catalogue number was blank" }
+            if (s.all { it in '0'..'9' }) {
+                return s.toInt()
+            }
+            require(s.length == 5) { "Invalid catalogue number: $raw" }
+            val prefix = when (val c = s[0]) {
+                in 'A'..'H' -> 10 + (c - 'A')
+                in 'J'..'N' -> 18 + (c - 'J')
+                in 'P'..'Z' -> 23 + (c - 'P')
+                else -> throw IllegalArgumentException("Invalid Alpha-5 prefix in catalogue number: $raw")
+            }
+            val suffix = s.substring(1)
+            require(suffix.all { it in '0'..'9' }) { "Invalid Alpha-5 digits in catalogue number: $raw" }
+            return prefix * 10_000 + suffix.toInt()
+        }
+
+        /**
          * Builds a TLE from orbital elements, for example ones read from Celestrak JSON. This is how satellites with
-         * catalogue numbers above 99999 (which TLE text cannot hold) reach the prediction code.
+         * catalogue numbers above 339999 (or from OMM JSON) reach the prediction code.
          *
          * @throws IllegalArgumentException if the elements are not valid
          */

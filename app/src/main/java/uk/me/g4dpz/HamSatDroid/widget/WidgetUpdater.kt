@@ -4,6 +4,7 @@ package uk.me.g4dpz.HamSatDroid.widget
 import android.content.Context
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.data.LocationText
+import uk.me.g4dpz.HamSatDroid.data.createAggregatedKepsRepository
 import uk.me.g4dpz.HamSatDroid.data.createKepsRepository
 import uk.me.g4dpz.HamSatDroid.domain.HomeLocation
 import uk.me.g4dpz.HamSatDroid.domain.MergedPassCalculator
@@ -53,7 +54,8 @@ object WidgetUpdater {
         if (latitude == null || longitude == null) return WidgetState.NoLocation
         if (!HomeLocation.isSet(settings.homeLat.value, settings.homeLon.value)) return WidgetState.NoLocation
 
-        val allTles = createKepsRepository(context).load().tles
+        val allTles = createAggregatedKepsRepository(context).loadTles()
+            ?: createKepsRepository(context).load().tles
         if (settings.passesMode.value == PassesMode.MINE) {
             return computeMerged(
                 allTles, settings.mySatellites.value, latitude, longitude, nowMillis, settings.overviewMinElevation.value,

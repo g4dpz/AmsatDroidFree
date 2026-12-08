@@ -3,6 +3,9 @@ package uk.me.g4dpz.HamSatDroid.data
 
 import org.json.JSONException
 import org.json.JSONObject
+import uk.me.g4dpz.HamSatDroid.domain.OrbitalDecay
+import uk.me.g4dpz.HamSatDroid.domain.OrbitalElementValidator
+import uk.me.g4dpz.HamSatDroid.domain.ValidationOutcome
 import uk.me.g4dpz.satellite.OrbitalElements
 import uk.me.g4dpz.satellite.TLE
 import java.io.IOException
@@ -72,10 +75,13 @@ class KepsRepository(
      */
     fun load(): LoadedKeps {
         migrateLegacyFile()
+        val now = clock()
         for (name in candidateFiles()) {
             val stored = files.readTextOrNull(name)?.let(KepsJson::decode) ?: continue
             if (stored.elements.isEmpty()) continue
-            val tles = toTles(stored.elements)
+            val active = stored.elements.filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) }
+            if (active.isEmpty()) continue
+            val tles = toTles(active)
             if (tles.isNotEmpty()) return LoadedKeps(tles, stored.source, stored.fetchedAtMillis.takeIf { it > 0 })
         }
         return LoadedKeps(toTles(TleTextParser.parse(bundledText()).elements), StoredKeps.BUNDLED, null)
@@ -176,27 +182,35 @@ class KepsRepository(
             when (source.format) {
                 KepsFormat.OMM_JSON -> OmmJsonParser.parse(response.body)
                 KepsFormat.TLE_TEXT -> TleTextParser.parse(response.body)
+                KepsFormat.AUTO -> KepsAutoParser.parse(response.body)
             }
         } catch (e: InvalidKepsException) {
             val reason = "Not satellite data: ${response.body.trim().take(100)}"
             return fail(source, now, KepsDownloadPolicy.classifyUnusableBody(reason), answered = true)
         }
-        if (parsed.elements.isEmpty()) {
-            return fail(source, now, KepsDownloadPolicy.classifyUnusableBody("The response contained no satellites"), answered = true)
+        val active = parsed.elements.filter { OrbitalElementValidator.validate(it, now) is ValidationOutcome.Valid }
+        val rejectedDuringValidation = parsed.elements.size - active.size
+        if (active.isEmpty()) {
+            val reason = if (parsed.elements.isEmpty()) {
+                "The response contained no satellites"
+            } else {
+                "No valid active satellites remained in the response"
+            }
+            return fail(source, now, KepsDownloadPolicy.classifyUnusableBody(reason), answered = true)
         }
 
         try {
-            files.writeTextAtomic(fileName(source), KepsJson.encode(StoredKeps(source.key, now, parsed.elements)))
+            files.writeTextAtomic(fileName(source), KepsJson.encode(StoredKeps(source.key, now, active)))
         } catch (e: IOException) {
             return fail(source, now, DownloadOutcome.Transient("Could not save the elements: ${e.message}"), answered = true)
         }
         writeStatus(
             before.copy(
                 lastAnswerMillis = before.lastAnswerMillis + (source.key to now),
-                lastSuccess = KepsStatus.Success(source.key, now, parsed.elements.size),
+                lastSuccess = KepsStatus.Success(source.key, now, active.size),
             )
         )
-        return RefreshResult.Updated(parsed.elements.size, parsed.skipped, now)
+        return RefreshResult.Updated(active.size, parsed.skipped + rejectedDuringValidation, now)
     }
 
     private fun fail(source: KepsSource, now: Long, outcome: DownloadOutcome, answered: Boolean): RefreshResult.Failed {
@@ -204,7 +218,7 @@ class KepsRepository(
         val reason = when (outcome) {
             is DownloadOutcome.Transient -> outcome.reason
             is DownloadOutcome.Permanent -> outcome.reason
-            DownloadOutcome.Success -> "Success"
+            DownloadOutcome.Success, DownloadOutcome.NotModified -> "Success"
         }
         writeStatus(
             before.copy(
