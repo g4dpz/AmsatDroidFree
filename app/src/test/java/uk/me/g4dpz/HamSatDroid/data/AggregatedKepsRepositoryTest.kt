@@ -313,6 +313,14 @@ class AggregatedKepsRepositoryTest {
         assertTrue(completed.catalogue.satellites.isEmpty())
         assertEquals(0, completed.catalogue.stats.totalUnique)
         assertTrue(repo().loadCatalogue()!!.satellites.isEmpty())
+
+        // Changing strategy/priority via reaggregate() must persist the empty aggregate rather than returning null.
+        config = config.copy(strategy = AggregationStrategy.PROVIDER_PRIORITY)
+        val reagg = repo().reaggregate()
+        assertNotNull("Exhausted cached provider must persist empty aggregate, not null", reagg)
+        assertTrue(reagg!!.satellites.isEmpty())
+        assertNotNull(repo().loadCatalogue())
+        assertTrue(repo().loadCatalogue()!!.satellites.isEmpty())
     }
 
     @Test

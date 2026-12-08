@@ -818,6 +818,15 @@ class AppViewModel(
             }
             .sortedWith(SatelliteOrder.byName { it.name })
         val selected = items.firstOrNull { it.catnum == preferred }?.catnum ?: items.firstOrNull()?.catnum
+        val current = _state.value
+        val lostDisplayedOrActive = items.isEmpty() ||
+            (current.selectedCatnum != null && current.selectedCatnum !in index) ||
+            current.passes.any { it.catnum !in index } ||
+            current.alwaysUp.any { it.catnum !in index } ||
+            (current.calculating && current.satellites.any { it.catnum !in index })
+        if (lostDisplayedOrActive) {
+            cancelAndClearResults()
+        }
         val stale = if (_state.value.mode == PassesMode.MINE) mergedStaleNow() else _state.value.staleSatellites
         val lastFailure = aggregatedKeps?.let(::latestProviderFailure)
         _state.update {
@@ -826,11 +835,6 @@ class AppViewModel(
                 loading = false,
                 satellites = items,
                 selectedCatnum = selected,
-                passes = if (items.isEmpty()) emptyList() else it.passes,
-                alwaysUp = if (items.isEmpty()) emptyList() else it.alwaysUp,
-                header = if (items.isEmpty()) null else it.header,
-                selectedPassId = if (items.isEmpty()) null else it.selectedPassId,
-                selectedAlwaysUpCatnum = if (items.isEmpty()) null else it.selectedAlwaysUpCatnum,
                 keps = KepsInfo(
                     source = SOURCE_AGGREGATED,
                     fetchedAtMillis = catalogue.aggregatedAtMillis,

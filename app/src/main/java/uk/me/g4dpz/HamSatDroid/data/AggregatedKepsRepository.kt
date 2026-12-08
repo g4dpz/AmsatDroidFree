@@ -140,16 +140,28 @@ class AggregatedKepsRepository(
      * Re-aggregates from existing per-provider caches without downloading (FR-036).
      * Called when the user enables/disables providers, changes priority order, or switches aggregation strategy.
      *
-     * When no enabled provider currently holds usable cached elements, the obsolete persisted aggregate is removed so
-     * disabled-provider satellites cannot remain displayed indefinitely.
+     * When no enabled provider has ever cached any elements, the obsolete persisted aggregate is removed so
+     * disabled-provider satellites cannot remain displayed. When enabled providers *do* have cached elements that have
+     * all decayed or expired, an empty aggregate is persisted and returned so callers preserve the exhausted state
+     * rather than falling back to bundled 2010 elements.
      */
     fun reaggregate(allowEpochRegression: Boolean = true): AggregatedCatalogue? = synchronized(REFRESH_LOCK) {
         val cfg = config()
         val now = clock()
-        val snapshots = buildSnapshotsFromCaches(cfg.enabledProviderIds, refreshedIds = emptySet())
-        if (snapshots.all { it.elements.isEmpty() }) {
+        val caches = cfg.enabledProviderIds.associateWith { id -> loadProviderCache(id) }
+        val anyEnabledHasStoredCache = caches.values.any { it != null && it.elements.isNotEmpty() }
+        if (!anyEnabledHasStoredCache) {
             files.delete(AggregatedKepsStore.AGGREGATE_FILE)
             return@synchronized null
+        }
+        val snapshots = cfg.enabledProviderIds.map { id ->
+            val elements = caches[id]?.elements.orEmpty()
+                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
+            ProviderSnapshot(
+                providerId = id,
+                elements = elements,
+                refreshedSuccessfully = false,
+            )
         }
         val previous = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE)
             ?.let(AggregatedKepsStore::decodeAggregate)
@@ -163,13 +175,8 @@ class AggregatedKepsRepository(
             staleAfterDays = cfg.staleAfterDays,
             preferredNameLookup = preferredNameLookup,
         )
-        if (aggregated.satellites.isNotEmpty()) {
-            val writeError = writeAggregate(aggregated)
-            if (writeError == null) aggregated else previous
-        } else {
-            files.delete(AggregatedKepsStore.AGGREGATE_FILE)
-            null
-        }
+        val writeError = writeAggregate(aggregated)
+        if (writeError == null) aggregated else previous
     }
 
     /**
@@ -504,22 +511,6 @@ class AggregatedKepsRepository(
             results
         } finally {
             executor.shutdown()
-        }
-    }
-
-    private fun buildSnapshotsFromCaches(
-        enabledProviderIds: List<String>,
-        refreshedIds: Set<String>,
-    ): List<ProviderSnapshot> {
-        val now = clock()
-        return enabledProviderIds.map { id ->
-            val elements = loadProviderCache(id)?.elements.orEmpty()
-                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
-            ProviderSnapshot(
-                providerId = id,
-                elements = elements,
-                refreshedSuccessfully = id in refreshedIds,
-            )
         }
     }
 

@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -188,6 +190,11 @@ class AppViewModelAggregationTest {
 
         val vm = viewModel()
         assertEquals(5, vm.state.value.satellites.size)
+        vm.selectSatellite(25544)
+        vm.setHoursAhead(24)
+        vm.calculate()
+        assertTrue("Expected calculated ISS passes before expiry", vm.state.value.passes.isNotEmpty())
+        assertNotNull("Expected saved passes in passStore", PassStore(files()).load())
 
         // Advance 40 days so all 5 LEO satellites expire, and server answers HTTP 304 Not Modified.
         now += 40L * 86_400_000L
@@ -195,14 +202,22 @@ class AppViewModelAggregationTest {
         vm.refreshAllKeps(userRequested = true)
 
         assertTrue("Expired satellites must be cleared rather than retained or replaced by bundled", vm.state.value.satellites.isEmpty())
+        assertTrue("Displayed passes for expired satellites must be cleared", vm.state.value.passes.isEmpty())
+        assertNull("Saved passes in passStore must be cleared so they cannot reappear on restart", PassStore(files()).load())
         assertEquals("AGGREGATED", vm.state.value.keps!!.source)
         assertFalse(vm.state.value.keps!!.isBundled)
 
-        // Subsequent offline launch in MANUAL mode also preserves empty exhausted state instead of loading bundled 2010 TLEs.
+        // Changing aggregation strategy in MANUAL mode preserves the empty exhausted catalogue rather than loading bundled.
         settings.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
+        settings.aggregationStrategy.value = uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy.PROVIDER_PRIORITY
+        assertTrue(vm.state.value.satellites.isEmpty())
+        assertEquals("AGGREGATED", vm.state.value.keps!!.source)
+
+        // Subsequent offline launch in MANUAL mode also preserves empty exhausted state instead of loading bundled 2010 TLEs.
         handlers.clear()
         val offline = viewModel()
         assertTrue(offline.state.value.satellites.isEmpty())
+        assertTrue(offline.state.value.passes.isEmpty())
         assertEquals("AGGREGATED", offline.state.value.keps!!.source)
     }
 }
