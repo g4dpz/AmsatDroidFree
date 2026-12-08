@@ -18,9 +18,17 @@ data class UpNowRow(
 object OverviewRows {
 
     /**
-     * Every pass that has not yet ended at [now] and reaches at least [minElevationDeg], from every satellite, sorted
-     * by AOS (then by name, so equal times keep a stable order).
+     * Every pass reaching at least [minElevationDeg], from every satellite, sorted by AOS (then by name, so equal times
+     * keep a stable order). Independent of the current time, so the UI can sort once per result/filter change and only
+     * drop ended or Up-now passes when the clock ticks.
      */
+    fun sortedUpcoming(results: Collection<OverviewItem.Result>, minElevationDeg: Int): List<PassSummary> =
+        results.asSequence()
+            .flatMap { it.passes.asSequence() }
+            .filter { it.maxElevationDeg >= minElevationDeg }
+            .sortedWith(compareBy<PassSummary> { it.start }.thenBy { it.satName })
+            .toList()
+
     /**
      * The passes to come, and in progress, of every satellite, by AOS. A pass in progress of a satellite in [upNow]
      * (the satellites shown under "Up now") is left out: it is already on screen there, and two identical green cards
@@ -32,12 +40,8 @@ object OverviewRows {
         now: Instant,
         upNow: Set<Int> = emptySet(),
     ): List<PassSummary> =
-        results.asSequence()
-            .flatMap { it.passes.asSequence() }
-            .filter { !it.isOver(now) && it.maxElevationDeg >= minElevationDeg }
-            .filterNot { it.isInProgress(now) && it.catnum in upNow }
-            .sortedWith(compareBy<PassSummary> { it.start }.thenBy { it.satName })
-            .toList()
+        sortedUpcoming(results, minElevationDeg)
+            .filterNot { it.isOver(now) || (it.isInProgress(now) && it.catnum in upNow) }
 
     /**
      * The satellites that are up at [now]: those with a pass in progress, and stationary ones that were up when

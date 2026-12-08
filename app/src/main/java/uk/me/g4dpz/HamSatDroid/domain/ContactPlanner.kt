@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.domain
 
+import uk.me.g4dpz.satellite.AbstractSatellite
 import uk.me.g4dpz.satellite.GroundStationPosition
 import uk.me.g4dpz.satellite.InvalidTleException
 import uk.me.g4dpz.satellite.PassPredictor
 import uk.me.g4dpz.satellite.SatNotFoundException
+import uk.me.g4dpz.satellite.SatPos
 import uk.me.g4dpz.satellite.SatelliteFactory
 import uk.me.g4dpz.satellite.TLE
 import java.time.Instant
@@ -119,8 +121,7 @@ object ContactPlanner {
             val endMs = start.plusSeconds(hours * 3600L).toEpochMilli()
             if (SatelliteMotion.isStationary(tle)) {
                 // No passes to search for; whether it is usable now is all there is to say.
-                val h = observer.look(homeStation, startMs)
-                val o = observer.look(otherStation, startMs)
+                val (h, o) = observer.lookBoth(homeStation, otherStation, startMs)
                 if (h.elevationDeg >= minElevationDeg && o.elevationDeg >= minElevationDeg) {
                     PlannerItem.UsableNow(tle.catnum, tle.name, h, o)
                 } else {
@@ -128,8 +129,10 @@ object ContactPlanner {
                 }
             } else {
                 val homeSpans = spansOf(tle, observer, home, homeStation, startMs, endMs, hours, checkpoint)
+                if (homeSpans.isEmpty()) return PlannerItem.Windows(tle.catnum, emptyList())
                 checkpoint()
                 val otherSpans = spansOf(tle, observer, other, otherStation, startMs, endMs, hours, checkpoint)
+                if (otherSpans.isEmpty()) return PlannerItem.Windows(tle.catnum, emptyList())
                 checkpoint()
                 val found = ArrayList<MutualWindow>()
                 for (candidate in intersect(homeSpans, otherSpans)) {
@@ -173,7 +176,8 @@ object ContactPlanner {
             minute += every * MINUTE_MS
         }
         return times.filter { it in startMs..endMs }.map {
-            MutualMoment(Instant.ofEpochMilli(it), observer.look(homeStation, it), observer.look(otherStation, it))
+            val (h, o) = observer.lookBoth(homeStation, otherStation, it)
+            MutualMoment(Instant.ofEpochMilli(it), h, o)
         }
     }
 
@@ -213,7 +217,7 @@ object ContactPlanner {
     ): List<Span> {
         val spans = ArrayList<Span>()
         try {
-            val predictor = PassPredictor(tle, GroundStationPosition(station.latitudeDeg, station.longitudeDeg, 0.0))
+            val predictor = observer.predictorFor(position)
             // The predictor returns whole passes, including the first one that starts after the window and, as maxEl 0, "none".
             for (pass in predictor.getPasses(Date(startMs), hours, true)) {
                 if (pass.maxEl <= 0.0) continue
@@ -290,8 +294,7 @@ object ContactPlanner {
         var steps = 0
         while (t <= span.endMs) {
             if (steps++ % STEP_CHECKPOINT_EVERY == 0) checkpoint()
-            val h = observer.look(home, t)
-            val o = observer.look(other, t)
+            val (h, o) = observer.lookBoth(home, other, t)
             if (h.elevationDeg >= minElevationDeg && o.elevationDeg >= minElevationDeg) {
                 run += MutualMoment(Instant.ofEpochMilli(t), h, o)
             } else {
@@ -307,18 +310,39 @@ object ContactPlanner {
      * Where a satellite is seen from a station. The orbit model of a slow orbit (a period of 225 minutes or more)
      * refreshes its periodic terms only every 30 minutes of satellite time, so the angles it gives for an instant
      * depend slightly on the instants it was asked about before. Such a satellite is therefore modelled afresh for each
-     * position, so a result never depends on the rest of the search (and `timeline` repeats `windows` exactly). A
-     * low-orbit satellite has no such state and one model serves every call.
+     * instant, so a result never depends on the rest of the search (and `timeline` repeats `windows` exactly); both
+     * stations at the same instant still share that one propagation. A low-orbit satellite has no such state and one
+     * model serves every call.
      */
     private class Observer(private val tle: TLE) {
         private val shared = SatelliteFactory.createSatellite(tle)
+        private val posHome = SatPos()
+        private val posOther = SatPos()
 
         fun willBeSeen(station: GroundStationPosition): Boolean = shared.willBeSeen(station)
 
+        fun predictorFor(station: GroundStationPosition): PassPredictor =
+            if (tle.isDeepspace) PassPredictor(tle, station) else PassPredictor.fromSatellite(tle, station, shared)
+
         fun look(station: GroundStationPosition, timeMs: Long): LookAngle {
             val model = if (tle.isDeepspace) SatelliteFactory.createSatellite(tle) else shared
-            val p = model.getPosition(station, Date(timeMs))
-            return LookAngle(Math.toDegrees(p.azimuth), Math.toDegrees(p.elevation), p.range, p.rangeRate)
+            val p = if (model is AbstractSatellite) model.getObservation(station, timeMs, posHome)
+            else model.getPosition(station, Date(timeMs))
+            return toLookAngle(p)
         }
+
+        fun lookBoth(home: GroundStationPosition, other: GroundStationPosition, timeMs: Long): Pair<LookAngle, LookAngle> {
+            val model = if (tle.isDeepspace) SatelliteFactory.createSatellite(tle) else shared
+            if (model is AbstractSatellite) {
+                model.calculateLookAnglesForTwo(home, other, timeMs, posHome, posOther)
+                return toLookAngle(posHome) to toLookAngle(posOther)
+            }
+            val h = model.getPosition(home, Date(timeMs))
+            val o = model.getPosition(other, Date(timeMs))
+            return toLookAngle(h) to toLookAngle(o)
+        }
+
+        private fun toLookAngle(p: SatPos): LookAngle =
+            LookAngle(Math.toDegrees(p.azimuth), Math.toDegrees(p.elevation), p.range, p.rangeRate)
     }
 }

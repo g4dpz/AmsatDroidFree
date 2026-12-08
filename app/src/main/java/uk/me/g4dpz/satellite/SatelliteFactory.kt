@@ -46,7 +46,6 @@ object SatelliteFactory {
      * @throws IllegalArgumentException if the TLE is null
      */
     @JvmStatic
-    @Synchronized
     @Throws(IllegalArgumentException::class)
     fun createSatellite(tle: TLE?): Satellite {
         requireNotNull(tle) { "TLE was null" }

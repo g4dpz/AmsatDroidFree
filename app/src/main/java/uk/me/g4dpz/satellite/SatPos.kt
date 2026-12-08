@@ -54,10 +54,11 @@ class SatPos() {
     var elevation: Double = 0.0
     var latitude: Double = 0.0
     var longitude: Double = 0.0
-    var time: Date = Date(0)
-        get() = Date(field.time)
+    internal var timeMillis: Long = 0L
+    var time: Date
+        get() = Date(timeMillis)
         set(value) {
-            field = Date(value.time)
+            timeMillis = value.time
         }
     var range: Double = 0.0
     var rangeRate: Double = 0.0
@@ -71,7 +72,7 @@ class SatPos() {
     constructor(azimuth: Double, elevation: Double, theTime: Date) : this() {
         this.azimuth = azimuth
         this.elevation = elevation
-        this.time = Date(theTime.time)
+        this.timeMillis = theTime.time
     }
 
     /** @return a pretty printed version of the Satellite Position */
@@ -107,7 +108,7 @@ class SatPos() {
         range = other.range
         rangeRate = other.rangeRate
         theta = other.theta
-        time = other.time
+        timeMillis = other.timeMillis
         eclipseDepth = other.eclipseDepth
         isEclipsed = other.isEclipsed
     }
@@ -130,40 +131,55 @@ class SatPos() {
             val latitude = pos.latitude
             val longitude = pos.longitude
             val beta = (0.5 * dia) / R0
+            val sinLat = sin(latitude)
+            val cosLat = cos(latitude)
+            val sinBeta = sin(beta)
+            val cosBeta = cos(beta)
+            val sinLatCosBeta = sinLat * cosBeta
+            val twoPi = Math.PI * 2.0
             val result = Array(360) { DoubleArray(2) }
 
-            for (azi in 0 until 360) {
-                val azimuth = azi / 360.0 * 2.0 * Math.PI
-                var rangelat = asin(sin(latitude) * cos(beta) + cos(azimuth) * sin(beta) * cos(latitude))
+            fun wrapLonDeg(lonRad: Double): Double {
+                var r = lonRad
+                while (r < 0.0) r += twoPi
+                while (r > twoPi) r -= twoPi
+                return (r / twoPi) * 360.0
+            }
+
+            // North (0) and South (180) points: the only azimuths that can cross a pole.
+            for (azi in intArrayOf(0, 180)) {
+                val azimuth = azi / 360.0 * twoPi
+                val rangelat = asin(sin(latitude) * cos(beta) + cos(azimuth) * sin(beta) * cos(latitude))
                 val num = cos(beta) - (sin(latitude) * sin(rangelat))
                 val den = cos(latitude) * cos(rangelat)
-                var rangelong: Double
-                // The north point (azimuth 0) lies beyond the north pole, on the far longitude, only when the
-                // footprint covers the north pole; the south point (azimuth 180) likewise only for the south pole.
-                // The south test used to be the north one, which moved the bottom point half way round the world
-                // and drew a horizontal line from it across the map.
-                if (azi == 0 && beta > ((Math.PI / 2.0) - latitude)) {
-                    rangelong = longitude + Math.PI
-                } else if (azi == 180 && beta > ((Math.PI / 2.0) + latitude)) {
-                    rangelong = longitude + Math.PI
-                } else if (abs(num / den) > 1.0) {
-                    rangelong = longitude
+                val rangelong = when {
+                    azi == 0 && beta > ((Math.PI / 2.0) - latitude) -> longitude + Math.PI
+                    azi == 180 && beta > ((Math.PI / 2.0) + latitude) -> longitude + Math.PI
+                    abs(num / den) > 1.0 -> longitude
+                    else -> longitude - acos(num / den)
+                }
+                result[azi][0] = (rangelat / twoPi) * 360.0
+                result[azi][1] = wrapLonDeg(rangelong)
+            }
+
+            // Azimuths 1..179 are symmetric with 359..181 around the sub-satellite meridian.
+            val aziStep = twoPi / 360.0
+            for (azi in 1 until 180) {
+                val rangelat = asin(sinLatCosBeta + cos(azi * aziStep) * sinBeta * cosLat)
+                val ratio = (cosBeta - sinLat * sin(rangelat)) / (cosLat * cos(rangelat))
+                val latDeg = (rangelat / twoPi) * 360.0
+                val mirror = 360 - azi
+                result[azi][0] = latDeg
+                result[mirror][0] = latDeg
+                if (abs(ratio) > 1.0) {
+                    val lonDeg = wrapLonDeg(longitude)
+                    result[azi][1] = lonDeg
+                    result[mirror][1] = lonDeg
                 } else {
-                    rangelong = if ((180 - azi) >= 0) longitude - acos(num / den) else longitude + acos(num / den)
+                    val deltaLon = acos(ratio)
+                    result[azi][1] = wrapLonDeg(longitude - deltaLon)
+                    result[mirror][1] = wrapLonDeg(longitude + deltaLon)
                 }
-
-                while (rangelong < 0.0) {
-                    rangelong += Math.PI * 2.0
-                }
-                while (rangelong > Math.PI * 2.0) {
-                    rangelong -= Math.PI * 2.0
-                }
-
-                rangelat = (rangelat / (2.0 * Math.PI)) * 360.0
-                rangelong = (rangelong / (2.0 * Math.PI)) * 360.0
-
-                result[azi][0] = rangelat
-                result[azi][1] = rangelong
             }
             return result
         }

@@ -83,4 +83,14 @@ class RangeCircleTest {
         assertEquals(10.0, c[0][1], 0.5)
         assertEquals(10.0, c[180][1], 0.5)
     }
+
+    @Test
+    fun eastAndWestHalvesAreSymmetricInLatitudeAroundSubSatelliteMeridian() {
+        val c = circle(35.0, 120.0, 800.0)
+        for (azi in 1 until 180) {
+            val mirror = 360 - azi
+            assertEquals("lat at $azi vs $mirror", c[azi][0], c[mirror][0], 1e-12)
+            assertEquals("lon symmetry at $azi", lonGap(c[azi][1], 120.0), lonGap(c[mirror][1], 120.0), 1e-9)
+        }
+    }
 }

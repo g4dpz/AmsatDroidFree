@@ -100,4 +100,13 @@ class OverviewRowsTest {
         assertEquals("12:03:09", Countdown.format(Duration.ofSeconds(12 * 3600 + 189)))
         assertEquals("0:00", Countdown.format(Duration.ofSeconds(-5)))
     }
+
+    @Test
+    fun `sortedUpcoming keeps all passes meeting elevation in stable order independent of time`() {
+        val sorted = OverviewRows.sortedUpcoming(all, 10)
+        assertEquals(listOf(45.0, 12.0, 60.0), sorted.map { it.maxElevationDeg })
+        assertEquals(OverviewRows.upcoming(all, 10, t0), sorted)
+        val later = t0.plusSeconds(5 * 60)
+        assertEquals(OverviewRows.upcoming(all, 10, later), sorted.filterNot { it.isOver(later) })
+    }
 }
