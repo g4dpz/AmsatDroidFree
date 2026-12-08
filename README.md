@@ -98,7 +98,7 @@ warning. (The exact coordinates are redacted.)*
   satellite is up; a pass leaves the list when it ends.
 - **My satellites**: the passes of all your chosen satellites in one list, in
   time order, each card naming its satellite, with geostationary satellites
-  such as QO-100 shown as Always up. One satellite at a time stays the default.
+  that are above your horizon, such as QO-100 from Europe, shown as Always up. One satellite at a time stays the default.
 - **Sky view** of the selected pass, with the live satellite position.
 - **Ground-track map** with footprint, updated each second, optionally centred on your home longitude.
 - **Doppler-corrected frequencies** from the OscarWatch transponder database

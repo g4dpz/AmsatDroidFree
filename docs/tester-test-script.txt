@@ -114,12 +114,15 @@ The menu is the three dots at the top right of the main screen.
 4.11 At the top of the main screen, choose My satellites and press Calculate
      pass. The list should show the passes of all your ticked satellites
      together, in time order, each card with its satellite's name. If you
-     ticked QO-100, it should appear under Always up.
+     ticked QO-100 and it is above your horizon (most of Europe, Africa and
+     the Middle East), it should appear under Always up; from elsewhere it is
+     left out.
 
 4.12 Tap a pass of a satellite other than the one picked under One satellite.
      Its sky view should open. Go back, choose One satellite: the list should
      be cleared, and the Satellite list should still show the satellite you
-     had picked.
+     had picked. Press Calculate pass again, so the next parts have passes to
+     use.
 
 
 5. Sky view, Doppler and Aim (best during a real pass)
