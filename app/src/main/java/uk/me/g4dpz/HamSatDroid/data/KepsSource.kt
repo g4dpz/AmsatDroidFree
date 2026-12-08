@@ -3,11 +3,14 @@ package uk.me.g4dpz.HamSatDroid.data
 
 /** How a downloaded keps file is encoded. */
 enum class KepsFormat {
-    /** Classic three-line element sets. Cannot represent catalogue numbers above 99999. */
+    /** Three-line element sets (classic 5-digit and Space-Track Alpha-5 up to catalogue number 339999). */
     TLE_TEXT,
 
-    /** CCSDS OMM keywords as a JSON array (Celestrak `FORMAT=JSON`). Supports catalogue numbers up to 9 digits. */
-    OMM_JSON
+    /** CCSDS OMM keywords as a JSON array (Celestrak/AMSAT GP JSON). Supports catalogue numbers up to 9 digits. */
+    OMM_JSON,
+
+    /** Auto-detect JSON GP array vs 3LE/TLE text from the response body. */
+    AUTO
 }
 
 /**
@@ -24,9 +27,12 @@ enum class KepsFormat {
  *  - errors can come back as HTTP 200 with a text body, so a download must be parsed and checked before it is trusted.
  */
 enum class KepsSource(val url: String, val format: KepsFormat) {
-    /** AMSAT's curated list. TLE only, so it can never contain objects numbered above 99999. */
+    /** AMSAT's curated list. */
     AMATEUR_AMSAT("https://www.amsat.org/amsat/ftp/keps/current/nasabare.txt", KepsFormat.TLE_TEXT),
     AMATEUR_CELESTRAK("https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=JSON", KepsFormat.OMM_JSON),
+
+    /** OscarWatch's curated amateur list (Peter Goodhall, MM9SQL), auto-detecting JSON GP or Alpha-5 3LE. */
+    AMATEUR_OSCARWATCH("https://tle.oscarwatch.org/", KepsFormat.AUTO),
 
     /** Replaces the old `noaa.txt`, which has no direct equivalent; the weather group is the closest. */
     WEATHER_CELESTRAK("https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=JSON", KepsFormat.OMM_JSON),

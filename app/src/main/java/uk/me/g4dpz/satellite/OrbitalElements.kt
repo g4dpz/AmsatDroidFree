@@ -1,16 +1,21 @@
 package uk.me.g4dpz.satellite
 
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlin.math.roundToLong
+
 /**
- * Mean orbital elements for one satellite, independent of how they were delivered (TLE text, Celestrak/OMM JSON).
+ * Mean orbital elements for one satellite, independent of how they were delivered (TLE text, AMSAT/Celestrak/OMM JSON).
  *
- * This is the input to [TLE.fromElements]. Unlike a TLE line pair it can carry catalogue numbers above 99999.
+ * This is the input to [TLE.fromElements]. Unlike a classic five-digit TLE line pair it supports NORAD catalogue
+ * numbers up to nine decimal digits ([MAX_CATNUM]).
  *
- * The epoch is held the same way a TLE holds it, as a year plus a day of the year with its fraction, so converting
- * a TLE to elements and back loses nothing.
+ * The epoch is held as a four-digit UTC year plus a fractional day of the year (day 1.0 = 00:00 UTC on 1 January),
+ * preserving sub-millisecond precision and converting losslessly to and from both TLE and ISO-8601 GP epochs.
  *
  * Angles are in degrees, [meanMotion] in revolutions per day, [meanMotionDot] and [meanMotionDdot] as given in the
- * TLE (first derivative of mean motion in rev/day^2, as in the TLE field, and second derivative in rev/day^3),
- * [bstar] as the decoded drag term (1/earth radii).
+ * TLE/GP fields (`nDot / 2` in rev/day^2 and `nDdot / 6` in rev/day^3), [bstar] as the decoded drag term
+ * (1/earth radii).
  */
 data class OrbitalElements(
     val name: String,
@@ -30,28 +35,51 @@ data class OrbitalElements(
     val meanMotionDdot: Double = 0.0,
     val elementSetNo: Int = 0,
     val revAtEpoch: Int = 0,
+    /** International designator (OMM `OBJECT_ID`, e.g. `1974-089B`), or empty if absent. */
+    val objectId: String = "",
+    /** CCSDS/NORAD ephemeris type; `0` denotes SGP4/SDP4 mean elements. */
+    val ephemerisType: Int = 0,
+    /** Classification flag (`U`, `C`, `S`), defaulting to unclassified (`U`). */
+    val classificationType: String = "U",
 ) {
+    /** UTC epoch timestamp in milliseconds since 1970-01-01T00:00:00Z. */
+    fun epochMillis(): Long {
+        val startOfYear = LocalDate.of(epochYear, 1, 1)
+            .atStartOfDay()
+            .toInstant(ZoneOffset.UTC)
+            .toEpochMilli()
+        return startOfYear + ((epochDay - 1.0) * MILLIS_PER_DAY).roundToLong()
+    }
+
     /**
      * @throws IllegalArgumentException if any value is outside what the prediction code can use
      */
     fun validate() {
-        require(catnum > 0) { "Catalogue number must be positive: $catnum" }
+        require(catnum in 1..MAX_CATNUM) { "Catalogue number out of supported range (1..$MAX_CATNUM): $catnum" }
         require(epochYear in 1957..2056) { "Epoch year out of range: $epochYear" }
-        require(epochDay.isFinite() && epochDay >= 1.0 && epochDay < 367.0) { "Epoch day out of range: $epochDay" }
+        val maxDayExclusive = LocalDate.of(epochYear, 1, 1).lengthOfYear() + 1.0
+        require(epochDay.isFinite() && epochDay >= 1.0 && epochDay < maxDayExclusive) {
+            "Epoch day out of range for $epochYear: $epochDay"
+        }
         require(meanMotion.isFinite() && meanMotion > 0.0) { "Mean motion must be positive: $meanMotion" }
         require(eccentricity.isFinite() && eccentricity >= 0.0 && eccentricity < 1.0) {
             "Eccentricity out of range: $eccentricity"
         }
-        require(inclination.isFinite()) { "inclination is not a finite number" }
-        require(raan.isFinite()) { "raan is not a finite number" }
-        require(argPerigee.isFinite()) { "argument of perigee is not a finite number" }
-        require(meanAnomaly.isFinite()) { "mean anomaly is not a finite number" }
+        require(inclination.isFinite() && inclination in 0.0..180.0) { "Inclination out of range: $inclination" }
+        require(raan.isFinite() && raan in 0.0..360.0) { "RAAN out of range: $raan" }
+        require(argPerigee.isFinite() && argPerigee in 0.0..360.0) { "Argument of perigee out of range: $argPerigee" }
+        require(meanAnomaly.isFinite() && meanAnomaly in 0.0..360.0) { "Mean anomaly out of range: $meanAnomaly" }
         require(bstar.isFinite()) { "bstar is not a finite number" }
         require(meanMotionDot.isFinite()) { "mean motion dot is not a finite number" }
         require(meanMotionDdot.isFinite()) { "mean motion ddot is not a finite number" }
+        require(ephemerisType == 0) { "Unsupported ephemeris type (expected 0 / SGP4): $ephemerisType" }
     }
 
     companion object {
+        /** Maximum supported NORAD catalogue number (nine decimal digits). */
+        const val MAX_CATNUM = 999_999_999
+        private const val MILLIS_PER_DAY = 86_400_000.0
+
         /** Converts a parsed [TLE] back to elements, keeping every value the prediction code uses. */
         @JvmStatic
         fun from(tle: TLE): OrbitalElements = OrbitalElements(

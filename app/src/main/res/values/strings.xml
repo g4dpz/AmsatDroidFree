@@ -3,6 +3,7 @@
     <string name="app_name">AmsatDroid</string>
     <string name="DownloadAmateurAmsatElem">Amateur (amsat.org)</string>
     <string name="DownloadAmateurCelestrakElem">Amateur (celestrak.org)</string>
+    <string name="DownloadAmateurOscarwatchElem">Amateur (oscarwatch.org)</string>
     <string name="DownloadCubesatCelestrakElem">Cubesat (celestrak.org)</string>
     <string name="DownloadWeatherCelestrakElem">Weather (celestrak.org)</string>
     <string name="DownloadResourcesCelestrakElem">Resources (celestrak.org)</string>

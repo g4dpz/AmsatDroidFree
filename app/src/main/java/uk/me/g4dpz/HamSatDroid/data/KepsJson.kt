@@ -255,6 +255,9 @@ object KepsJson {
         .put("meanMotionDdot", e.meanMotionDdot)
         .put("elementSetNo", e.elementSetNo)
         .put("revAtEpoch", e.revAtEpoch)
+        .put("objectId", e.objectId)
+        .put("ephemerisType", e.ephemerisType)
+        .put("classificationType", e.classificationType)
 
     private fun decodeElement(o: JSONObject): OrbitalElements? = try {
         OrbitalElements(
@@ -273,6 +276,9 @@ object KepsJson {
             meanMotionDdot = o.getDouble("meanMotionDdot"),
             elementSetNo = o.getInt("elementSetNo"),
             revAtEpoch = o.getInt("revAtEpoch"),
+            objectId = o.optString("objectId", ""),
+            ephemerisType = o.optInt("ephemerisType", 0),
+            classificationType = o.optString("classificationType", "U"),
         ).also { it.validate() }
     } catch (e: JSONException) {
         null

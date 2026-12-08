@@ -11,6 +11,7 @@ val KepsSource.labelRes: Int
     get() = when (this) {
         KepsSource.AMATEUR_AMSAT -> R.string.DownloadAmateurAmsatElem
         KepsSource.AMATEUR_CELESTRAK -> R.string.DownloadAmateurCelestrakElem
+        KepsSource.AMATEUR_OSCARWATCH -> R.string.DownloadAmateurOscarwatchElem
         KepsSource.WEATHER_CELESTRAK -> R.string.DownloadWeatherCelestrakElem
         KepsSource.CUBESAT_CELESTRAK -> R.string.DownloadCubesatCelestrakElem
         KepsSource.RESOURCES_CELESTRAK -> R.string.DownloadResourcesCelestrakElem
