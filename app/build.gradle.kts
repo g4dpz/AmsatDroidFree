@@ -38,8 +38,8 @@ android {
         applicationId = "uk.me.g4dpz.amsatdroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2500
-        versionName = "2.5.0"
+        versionCode = 2600
+        versionName = "2.6.0"
     }
 
     signingConfigs {

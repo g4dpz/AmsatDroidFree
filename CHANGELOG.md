@@ -4,6 +4,14 @@ What changed in each version of AmsatDroid, newest first. Each entry says what a
 
 The bullet points of the newest entry are also what goes into the Play Console release notes (500 characters per language, plain text, without the version heading or the `###` lines), so keep each release's bullets short, under about 450 characters, and in plain words.
 
+## [2.6.0] - 2026-12-08 (versionCode 2600)
+### Added
+- Orbital elements from OscarWatch and AMSAT combined, the newest for each satellite; automatic updates every 6, 12 or 24 hours, or by hand.
+- Orbital data diagnostics in Settings, with a report you can share.
+### Changed
+- Elements are flagged as old after 7 days, and not used after 30 days (90 for high orbits).
+- The passes screen shows where the selected satellite's elements come from.
+- Faster calculations and smoother charts.
 ## [2.5.0] - 2026-12-03 (versionCode 2500)
 ### Added
 - My satellites on the passes screen: the passes of all your chosen satellites in one list, in time order, each card naming its satellite. Geostationary satellites such as QO-100 show as Always up.
