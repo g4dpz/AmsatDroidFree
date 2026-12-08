@@ -621,7 +621,7 @@ class AppViewModel(
                     val reason = when (val o = result.outcome) {
                         is DownloadOutcome.Transient -> o.reason
                         is DownloadOutcome.Permanent -> o.reason
-                        DownloadOutcome.Success -> ""
+                        DownloadOutcome.Success, DownloadOutcome.NotModified -> ""
                     }
                     _events.trySend(UiEvent.KepsFailed(reason))
                 }

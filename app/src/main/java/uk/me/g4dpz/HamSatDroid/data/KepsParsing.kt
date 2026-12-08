@@ -62,6 +62,7 @@ object KepsAutoParser {
  */
 object OmmJsonParser {
 
+    const val MAX_RECORDS = 20_000
     private val EPOCH = Regex("""^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:Z|[+-]00:00)?$""")
 
     @Throws(InvalidKepsException::class)
@@ -74,6 +75,9 @@ object OmmJsonParser {
             JSONArray(trimmed)
         } catch (e: JSONException) {
             throw InvalidKepsException("Unreadable JSON: ${e.message}", e)
+        }
+        if (array.length() > MAX_RECORDS) {
+            throw InvalidKepsException("Bulletin exceeds maximum record limit ($MAX_RECORDS): ${array.length()}")
         }
         val elements = ArrayList<OrbitalElements>(array.length())
         val rejected = ArrayList<RejectedRecord>()
@@ -254,6 +258,9 @@ object TleTextParser {
         var recordIndex = 0
         while (i + 2 < lines.size) {
             if (lines[i + 1].startsWith("1 ") && lines[i + 2].startsWith("2 ")) {
+                if (recordIndex >= OmmJsonParser.MAX_RECORDS) {
+                    throw InvalidKepsException("TLE bulletin exceeds maximum record limit (${OmmJsonParser.MAX_RECORDS})")
+                }
                 val name = lines[i].trim()
                 val l1 = lines[i + 1]
                 val l2 = lines[i + 2]

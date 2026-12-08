@@ -6,6 +6,9 @@ sealed interface DownloadOutcome {
     /** The server answered with data (the body still has to be checked by the parser). */
     data object Success : DownloadOutcome
 
+    /** The server answered HTTP 304 Not Modified; the cached provider bulletin remains valid. */
+    data object NotModified : DownloadOutcome
+
     /** A temporary problem (network failure, timeout, server error). Worth retrying a few times. */
     data class Transient(val reason: String) : DownloadOutcome
 
@@ -55,6 +58,7 @@ object KepsDownloadPolicy {
     /** Classifies an HTTP status code. */
     fun classify(httpStatus: Int): DownloadOutcome = when (httpStatus) {
         in 200..299 -> DownloadOutcome.Success
+        304 -> DownloadOutcome.NotModified
         in 300..399 -> DownloadOutcome.Permanent("HTTP $httpStatus (redirect; redirects are not followed)")
         429 -> DownloadOutcome.Permanent("HTTP 429 (rate limited)")
         in 400..499 -> DownloadOutcome.Permanent("HTTP $httpStatus")

@@ -30,7 +30,7 @@ object KepsJson {
 
     fun encode(keps: StoredKeps): String {
         val array = JSONArray()
-        for (e in keps.elements) array.put(encode(e))
+        for (e in keps.elements) array.put(encodeElement(e))
         return JSONObject()
             .put("schema", SCHEMA)
             .put("source", keps.source)
@@ -239,7 +239,7 @@ object KepsJson {
         null
     }
 
-    private fun encode(e: OrbitalElements) = JSONObject()
+    internal fun encodeElement(e: OrbitalElements): JSONObject = JSONObject()
         .put("name", e.name)
         .put("catnum", e.catnum)
         .put("epochYear", e.epochYear)
@@ -259,7 +259,7 @@ object KepsJson {
         .put("ephemerisType", e.ephemerisType)
         .put("classificationType", e.classificationType)
 
-    private fun decodeElement(o: JSONObject): OrbitalElements? = try {
+    internal fun decodeElement(o: JSONObject): OrbitalElements? = try {
         OrbitalElements(
             name = o.getString("name"),
             catnum = o.getInt("catnum"),

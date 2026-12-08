@@ -217,7 +217,7 @@ class KepsRepository(
         val reason = when (outcome) {
             is DownloadOutcome.Transient -> outcome.reason
             is DownloadOutcome.Permanent -> outcome.reason
-            DownloadOutcome.Success -> "Success"
+            DownloadOutcome.Success, DownloadOutcome.NotModified -> "Success"
         }
         writeStatus(
             before.copy(
