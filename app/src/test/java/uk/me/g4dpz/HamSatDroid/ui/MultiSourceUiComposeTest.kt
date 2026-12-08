@@ -171,8 +171,8 @@ class MultiSourceUiComposeTest {
         list.performScrollToNode(hasText("AMSAT.org JSON GP"))
         compose.onNodeWithText("AMSAT.org JSON GP").assertIsDisplayed()
 
-        list.performScrollToNode(hasText("Total unique: 12 · Common to all enabled: 5"))
-        compose.onNodeWithText("Total unique: 12 · Common to all enabled: 5").assertIsDisplayed()
+        list.performScrollToNode(hasText("Total unique: 10 · Common to all enabled: 4"))
+        compose.onNodeWithText("Total unique: 10 · Common to all enabled: 4").assertIsDisplayed()
 
         // Search by 6-digit NORAD ID (SO-131 = 101101)
         list.performScrollToNode(hasText("Search by name or NORAD ID"))

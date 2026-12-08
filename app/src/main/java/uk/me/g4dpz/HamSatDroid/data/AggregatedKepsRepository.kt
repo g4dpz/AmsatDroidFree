@@ -6,6 +6,7 @@ import uk.me.g4dpz.HamSatDroid.domain.AggregationStrategy
 import uk.me.g4dpz.HamSatDroid.domain.CatalogueAggregator
 import uk.me.g4dpz.HamSatDroid.domain.ElementAge
 import uk.me.g4dpz.HamSatDroid.domain.OrbitalDecay
+import uk.me.g4dpz.HamSatDroid.domain.OrbitalElementValidator
 import uk.me.g4dpz.HamSatDroid.domain.ProviderSnapshot
 import uk.me.g4dpz.HamSatDroid.domain.RejectedRecord
 import uk.me.g4dpz.satellite.OrbitalElements
@@ -84,7 +85,9 @@ class AggregatedKepsRepository(
         val stored = AggregatedKepsStore.decodeAggregate(text) ?: return null
         if (stored.satellites.isEmpty()) return null
         val now = clock()
-        val active = stored.satellites.filterNot { OrbitalDecay.isObviouslyDeorbited(it.elements, now) }
+        val active = stored.satellites.filterNot {
+            OrbitalDecay.isObviouslyDeorbited(it.elements, now) || OrbitalElementValidator.isExpired(it.elements, now)
+        }
         if (active.isEmpty()) return null
         return if (active.size == stored.satellites.size) {
             stored
@@ -379,7 +382,7 @@ class AggregatedKepsRepository(
             val id = provider.config.id
             val cache = updatedCaches[id]
             val activeElements = cache?.elements.orEmpty()
-                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) }
+                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
             ProviderSnapshot(
                 providerId = id,
                 elements = activeElements,
@@ -435,7 +438,7 @@ class AggregatedKepsRepository(
         if (rejected.isEmpty() || previous.isEmpty()) return fresh
         val malformedCatnums = HashSet<Int>()
         for (rec in rejected) {
-            if (!rec.isDeorbited && rec.catnum != null) malformedCatnums.add(rec.catnum)
+            if (!rec.isDeorbited && !rec.isExpired && rec.catnum != null) malformedCatnums.add(rec.catnum)
         }
         if (malformedCatnums.isEmpty()) return fresh
 
@@ -447,7 +450,8 @@ class AggregatedKepsRepository(
         for (prev in previous) {
             if (prev.catnum in malformedCatnums &&
                 prev.catnum !in presentCatnums &&
-                !OrbitalDecay.isObviouslyDeorbited(prev, nowMillis)
+                !OrbitalDecay.isObviouslyDeorbited(prev, nowMillis) &&
+                !OrbitalElementValidator.isExpired(prev, nowMillis)
             ) {
                 merged.add(prev)
                 presentCatnums.add(prev.catnum)
@@ -514,7 +518,7 @@ class AggregatedKepsRepository(
         val now = clock()
         return enabledProviderIds.map { id ->
             val elements = loadProviderCache(id)?.elements.orEmpty()
-                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) }
+                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
             ProviderSnapshot(
                 providerId = id,
                 elements = elements,

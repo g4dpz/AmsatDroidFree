@@ -47,6 +47,14 @@ fun providerLabelRes(providerId: String): Int? = when (providerId) {
     else -> null
 }
 
+/** Short provider label for compact inline captions such as the Passes provenance line. */
+@StringRes
+fun providerShortLabelRes(providerId: String): Int? = when (providerId) {
+    ProviderIds.OSCARWATCH -> R.string.provider_oscarwatch_short
+    ProviderIds.AMSAT_GP -> R.string.provider_amsat_gp_short
+    else -> null
+}
+
 @get:StringRes
 val ProviderStatus.labelRes: Int
     get() = when (this) {

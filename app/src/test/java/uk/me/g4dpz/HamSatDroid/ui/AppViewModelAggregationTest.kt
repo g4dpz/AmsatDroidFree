@@ -104,7 +104,7 @@ class AppViewModelAggregationTest {
         val vm = viewModel()
         val state = vm.state.value
 
-        assertEquals(12, state.satellites.size)
+        assertEquals(10, state.satellites.size)
         assertEquals(101101, state.selectedCatnum)
         assertEquals("SO-131", state.selectedSatellite!!.name)
         assertEquals(ProviderIds.OSCARWATCH, state.selectedSatellite!!.providerId)
@@ -113,8 +113,8 @@ class AppViewModelAggregationTest {
         assertEquals(listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP), state.keps.enabledProviders)
 
         val event = withTimeout(1000) { vm.events.first() } as UiEvent.AggregatedKepsUpdated
-        assertEquals(12, event.totalCount)
-        assertEquals(5, event.commonCount)
+        assertEquals(10, event.totalCount)
+        assertEquals(4, event.commonCount)
         assertFalse(event.anyProviderFailed)
     }
 
@@ -124,17 +124,17 @@ class AppViewModelAggregationTest {
         handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
 
         val vm = viewModel()
-        assertEquals(12, vm.state.value.satellites.size)
+        assertEquals(10, vm.state.value.satellites.size)
 
         // Remove network handlers so any accidental network call would fail
         handlers.clear()
         settings.enabledProviders.value = listOf(ProviderIds.OSCARWATCH)
-        assertEquals(11, vm.state.value.satellites.size)
+        assertEquals(9, vm.state.value.satellites.size)
         assertEquals(listOf(ProviderIds.OSCARWATCH), vm.state.value.keps!!.enabledProviders)
 
         // Re-enable AMSAT -> cached AMSAT satellites reappear immediately without network
         settings.enabledProviders.value = listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP)
-        assertEquals(12, vm.state.value.satellites.size)
+        assertEquals(10, vm.state.value.satellites.size)
     }
 
     @Test
@@ -145,14 +145,14 @@ class AppViewModelAggregationTest {
         val vm = viewModel()
         val partial = withTimeout(1000) { vm.events.first() } as UiEvent.AggregatedKepsUpdated
         assertTrue(partial.anyProviderFailed)
-        assertEquals(11, partial.totalCount)
+        assertEquals(9, partial.totalCount)
 
-        // Now both fail on a manual refresh -> KepsFailed emitted, 11 satellites preserved
+        // Now both fail on a manual refresh -> KepsFailed emitted, 9 satellites preserved
         handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(503, "Unavailable") }
         vm.refreshAllKeps(userRequested = true)
         val failed = withTimeout(1000) { vm.events.first() } as UiEvent.KepsFailed
         assertTrue(failed.reason.isNotBlank())
-        assertEquals(11, vm.state.value.satellites.size)
+        assertEquals(9, vm.state.value.satellites.size)
     }
 
     @Test
@@ -163,21 +163,21 @@ class AppViewModelAggregationTest {
             .refresh(KepsSource.AMATEUR_CELESTRAK)
         settings.kepsUpdateInterval.value = KepsUpdateInterval.MANUAL
 
-        // No keps_aggregate.json yet and MANUAL mode -> keeps legacy 6 active satellites without downloading
+        // No keps_aggregate.json yet and MANUAL mode -> keeps legacy 5 active satellites without downloading
         val upgraded = viewModel(legacyDownloader)
-        assertEquals(6, upgraded.state.value.satellites.size)
+        assertEquals(5, upgraded.state.value.satellites.size)
         assertFalse(upgraded.state.value.keps!!.isBundled)
 
         // Manual refresh populates aggregate catalogue
         handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
         handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
         upgraded.refreshAllKeps(userRequested = true)
-        assertEquals(12, upgraded.state.value.satellites.size)
+        assertEquals(10, upgraded.state.value.satellites.size)
 
         // Subsequent completely offline launch loads directly from keps_aggregate.json
         handlers.clear()
         val offline = viewModel()
-        assertEquals(12, offline.state.value.satellites.size)
+        assertEquals(10, offline.state.value.satellites.size)
         assertEquals("AGGREGATED", offline.state.value.keps!!.source)
     }
 }

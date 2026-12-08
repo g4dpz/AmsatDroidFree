@@ -80,19 +80,19 @@ class OrbitalDiagnosticsReportTest {
 
         assertEquals(2, snapshot.providers.size)
         val owDiag = snapshot.providers.first { it.providerId == ProviderIds.OSCARWATCH }
-        assertEquals(11, owDiag.validCount)
+        assertEquals(9, owDiag.validCount)
         assertEquals(3, owDiag.rejectedCount)
         assertEquals(ProviderStatus.NOT_MODIFIED, owDiag.status)
 
         val amsatDiag = snapshot.providers.first { it.providerId == ProviderIds.AMSAT_GP }
-        assertEquals(6, amsatDiag.validCount)
+        assertEquals(5, amsatDiag.validCount)
         assertEquals(2, amsatDiag.rejectedCount)
         assertEquals("HTTP 503", amsatDiag.lastError)
 
         val stats = snapshot.catalogueStats!!
-        assertEquals(12, stats.totalUnique)
-        assertEquals(5, stats.commonToAllEnabled)
-        assertEquals(12, snapshot.satellites.size)
+        assertEquals(10, stats.totalUnique)
+        assertEquals(4, stats.commonToAllEnabled)
+        assertEquals(10, snapshot.satellites.size)
 
         val umka = snapshot.satellites.first { it.catnum == 57172 }
         assertEquals("UmKA-1", umka.displayName)
@@ -101,10 +101,9 @@ class OrbitalDiagnosticsReportTest {
         assertEquals("UmKA-1", umka.providerNames[ProviderIds.OSCARWATCH])
         assertFalse(umka.hasParameterDiscrepancy)
 
-        // IO-86 and IO-117 are > 7 days old and flagged as stale
-        val io86 = snapshot.satellites.first { it.catnum == 40931 }
-        assertTrue(io86.isStale)
-        assertTrue(io86.ageDays > 7)
+        // All 10 remaining active satellites are fresh (<= 7 days old); expired IO-86/IO-117 were filtered out.
+        assertTrue(snapshot.satellites.none { it.catnum in setOf(40931, 53106) })
+        assertEquals(0, stats.staleCount)
     }
 
     @Test
@@ -139,12 +138,12 @@ class OrbitalDiagnosticsReportTest {
         val text = OrbitalDiagnosticsReport.formatPlainText(snapshot, "2.5.0")
         assertTrue(text.contains("AmsatDroid Orbital Data Diagnostics"))
         assertTrue(text.contains("2.5.0"))
-        assertTrue(text.contains("Total unique satellites: 11"))
+        assertTrue(text.contains("Total unique satellites: 9"))
 
         val jsonText = OrbitalDiagnosticsReport.formatJson(snapshot, "2.5.0")
         val json = JSONObject(jsonText)
         assertEquals("2.5.0", json.getString("appVersion"))
-        assertEquals(11, json.getJSONArray("satellites").length())
+        assertEquals(9, json.getJSONArray("satellites").length())
         assertEquals(2, json.getJSONArray("providers").length())
 
         // Section 13.4 privacy check: report schema must never contain location, locator, callsign, or device keys

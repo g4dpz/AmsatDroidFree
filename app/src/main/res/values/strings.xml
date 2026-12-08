@@ -71,6 +71,8 @@
     <string name="settings_keps_sources_minimum">At least one source must remain enabled.</string>
     <string name="provider_oscarwatch">OscarWatch (tle.oscarwatch.org)</string>
     <string name="provider_amsat_gp">AMSAT.org JSON GP</string>
+    <string name="provider_oscarwatch_short">OscarWatch</string>
+    <string name="provider_amsat_gp_short">AMSAT</string>
     <string name="settings_update_interval">Automatic update interval</string>
     <string name="settings_update_interval_6h">Every 6 hours</string>
     <string name="settings_update_interval_12h">Every 12 hours</string>
@@ -323,7 +325,7 @@
     <string name="keps_provider_count_ok">%1$s: %2$d</string>
     <string name="keps_provider_count_failed">%1$s: failed</string>
     <string name="keps_common_count">%1$d common</string>
-    <string name="passes_satellite_provenance">NORAD %1$d · %2$s · Epoch %3$s</string>
+    <string name="passes_satellite_provenance">%1$s · %2$s · Epoch %3$s</string>
     <string name="about_keps_aggregated">Keps: %1$s, updated %2$s (%3$d satellites)</string>
     <string name="keps_too_soon">Showing the %1$s keps, fetched %2$s. They can be downloaded again after %3$s.</string>
     <string name="keps_too_soon_no_time">The %1$s keps cannot be downloaded again yet, and none are stored. Try again after %2$s.</string>

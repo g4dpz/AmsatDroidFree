@@ -87,21 +87,21 @@ class AggregatedKepsRepositoryTest {
         assertTrue(result is MultiProviderRefreshResult.Completed)
         val completed = result as MultiProviderRefreshResult.Completed
         assertFalse(completed.anyProviderFailed)
-        assertEquals(12, completed.catalogue.satellites.size)
-        assertEquals(5, completed.catalogue.stats.commonToAllEnabled)
+        assertEquals(10, completed.catalogue.satellites.size)
+        assertEquals(4, completed.catalogue.stats.commonToAllEnabled)
 
         // Independent provider caches stored with ETag / Last-Modified and rejected counts
         val owCache = repo().loadProviderCache(ProviderIds.OSCARWATCH)!!
         assertEquals("\"ow-1\"", owCache.etag)
         assertEquals(KepsFormat.TLE_TEXT, owCache.detectedFormat)
-        assertEquals(11, owCache.elements.size)
-        assertEquals(3, owCache.rejectedCount) // MO-122, ArcticSat-1, SO-125 decayed
+        assertEquals(9, owCache.elements.size)
+        assertEquals(5, owCache.rejectedCount) // MO-122, ArcticSat-1, SO-125 decayed + IO-86, IO-117 expired
 
         val amsatCache = repo().loadProviderCache(ProviderIds.AMSAT_GP)!!
         assertEquals("\"amsat-1\"", amsatCache.etag)
         assertEquals(KepsFormat.OMM_JSON, amsatCache.detectedFormat)
-        assertEquals(6, amsatCache.elements.size)
-        assertEquals(2, amsatCache.rejectedCount) // HYDRA-W null + SO-125 decayed
+        assertEquals(5, amsatCache.elements.size)
+        assertEquals(3, amsatCache.rejectedCount) // HYDRA-W null + SO-125 decayed + IO-86 expired
 
         // Offline startup loads directly from keps_aggregate.json with zero network calls
         val offlineRepo = AggregatedKepsRepository(
@@ -111,8 +111,8 @@ class AggregatedKepsRepositoryTest {
             clock = { now },
         )
         val loaded = offlineRepo.loadCatalogue()!!
-        assertEquals(12, loaded.satellites.size)
-        assertEquals(12, offlineRepo.loadTles()!!.size)
+        assertEquals(10, loaded.satellites.size)
+        assertEquals(10, offlineRepo.loadTles()!!.size)
     }
 
     @Test
@@ -134,7 +134,7 @@ class AggregatedKepsRepositoryTest {
         assertFalse(second.anyProviderFailed)
         assertEquals("\"ow-etag\"", downloader.seenEtags[DefaultProviders.DEFAULT_OSCARWATCH_URL])
         assertEquals("\"amsat-etag\"", downloader.seenEtags[DefaultProviders.DEFAULT_AMSAT_GP_URL])
-        assertEquals(12, second.catalogue.satellites.size)
+        assertEquals(10, second.catalogue.satellites.size)
         assertEquals(ProviderStatus.NOT_MODIFIED, repo().loadProviderCache(ProviderIds.OSCARWATCH)!!.lastStatus)
         assertEquals(ProviderStatus.NOT_MODIFIED, repo().loadProviderCache(ProviderIds.AMSAT_GP)!!.lastStatus)
     }
@@ -151,10 +151,10 @@ class AggregatedKepsRepositoryTest {
 
         val partial = repo().refresh() as MultiProviderRefreshResult.Completed
         assertTrue(partial.anyProviderFailed)
-        assertEquals(12, partial.catalogue.satellites.size) // AMSAT's cached UO-11 still present!
+        assertEquals(10, partial.catalogue.satellites.size) // AMSAT's cached UO-11 still present!
         val amsatCache = repo().loadProviderCache(ProviderIds.AMSAT_GP)!!
         assertEquals(ProviderStatus.FAILED, amsatCache.lastStatus)
-        assertEquals(6, amsatCache.elements.size) // last-known-good preserved
+        assertEquals(5, amsatCache.elements.size) // last-known-good preserved
         assertNotNull(amsatCache.lastError)
     }
 
@@ -180,10 +180,10 @@ class AggregatedKepsRepositoryTest {
 
             val failed = repo().refresh()
             assertTrue(failed is MultiProviderRefreshResult.AllFailed)
-            assertEquals(12, (failed as MultiProviderRefreshResult.AllFailed).retainedCatalogue!!.satellites.size)
-            assertEquals(12, repo().loadCatalogue()!!.satellites.size)
-            assertEquals(11, repo().loadProviderCache(ProviderIds.OSCARWATCH)!!.elements.size)
-            assertEquals(6, repo().loadProviderCache(ProviderIds.AMSAT_GP)!!.elements.size)
+            assertEquals(10, (failed as MultiProviderRefreshResult.AllFailed).retainedCatalogue!!.satellites.size)
+            assertEquals(10, repo().loadCatalogue()!!.satellites.size)
+            assertEquals(9, repo().loadProviderCache(ProviderIds.OSCARWATCH)!!.elements.size)
+            assertEquals(5, repo().loadProviderCache(ProviderIds.AMSAT_GP)!!.elements.size)
         }
     }
 
@@ -194,16 +194,16 @@ class AggregatedKepsRepositoryTest {
         assertTrue(repo().refresh() is MultiProviderRefreshResult.Completed)
         downloader.calls.clear()
 
-        // Disable AMSAT -> only OscarWatch's 11 satellites remain, zero HTTP calls
+        // Disable AMSAT -> only OscarWatch's 9 satellites remain, zero HTTP calls
         config = config.copy(enabledProviderIds = listOf(ProviderIds.OSCARWATCH))
         val owOnly = repo().reaggregate()!!
-        assertEquals(11, owOnly.satellites.size)
+        assertEquals(9, owOnly.satellites.size)
         assertTrue(downloader.calls.isEmpty())
 
-        // Re-enable AMSAT -> all 12 satellites return from persisted cache, zero HTTP calls
+        // Re-enable AMSAT -> all 10 satellites return from persisted cache, zero HTTP calls
         config = config.copy(enabledProviderIds = listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP))
         val restored = repo().reaggregate()!!
-        assertEquals(12, restored.satellites.size)
+        assertEquals(10, restored.satellites.size)
         assertTrue(downloader.calls.isEmpty())
     }
 
@@ -297,7 +297,7 @@ class AggregatedKepsRepositoryTest {
         downloader.handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { _, _ -> DownloadResponse(200, owTle) }
         downloader.handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { _, _ -> DownloadResponse(503, "Unavailable") }
         val first = repo().refresh() as MultiProviderRefreshResult.Completed
-        assertEquals(11, first.catalogue.satellites.size)
+        assertEquals(9, first.catalogue.satellites.size)
 
         // Disable OscarWatch while AMSAT has never succeeded -> obsolete aggregate must be cleared, not retained.
         config = config.copy(enabledProviderIds = listOf(ProviderIds.AMSAT_GP))
@@ -386,7 +386,7 @@ class AggregatedKepsRepositoryTest {
         assertTrue("Expected AllFailed on persistence error, got $result", result is MultiProviderRefreshResult.AllFailed)
         val failed = result as MultiProviderRefreshResult.AllFailed
         assertNotNull(failed.persistenceError)
-        assertEquals(12, failed.retainedCatalogue!!.satellites.size)
+        assertEquals(10, failed.retainedCatalogue!!.satellites.size)
     }
 
     @Test
