@@ -82,13 +82,14 @@ class LEOSatellite(tle: TLE) : AbstractSatellite(tle), Serializable {
     private var xlcof = 0.0
     private var sgp4Init = false
     private var sgp4Simple = false
+    private val temp = DoubleArray(9)
 
     init {
         sgp4Init()
     }
 
     override fun calculateSGP4(tsince: Double) {
-        val temp = DoubleArray(9)
+        val temp = this.temp
 
         /* Initialization */
         if (!sgp4Init) {
@@ -121,12 +122,12 @@ class LEOSatellite(tle: TLE) : AbstractSatellite(tle), Serializable {
             templ = templ + t3cof * tcube + tfour * (t4cof + tsince * t5cof)
         }
 
-        val a = aodp * tempa.pow(2)
+        val a = aodp * (tempa * tempa)
         val eo = tle.eo
         val e = eo - tempe
         val xl = xmp + omega + xnode + xnodp * templ
         val beta = sqrt(1.0 - e * e)
-        val xn = Satellite.XKE / a.pow(1.5)
+        val xn = Satellite.XKE / (a * sqrt(a))
 
         /* Long period periodics */
         val axn = e * cos(omega)

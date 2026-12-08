@@ -230,7 +230,13 @@ class ContactPlannerTest {
         // the ISS reaches about 51.6 degrees of latitude plus its footprint; it never rises at the North Pole
         val pole = PlannerStation(89.9, 0.0)
         assertEquals(PlannerItem.Windows(25544, emptyList()), ContactPlanner.windows(iss, uk, pole, 0.0, Instant.parse("2026-11-14T15:00:00Z"), 24))
-        assertEquals(PlannerItem.Windows(25544, emptyList()), ContactPlanner.windows(iss, pole, uk, 0.0, Instant.parse("2026-11-14T15:00:00Z"), 24))
+        var poleHomeCheckpoints = 0
+        assertEquals(
+            PlannerItem.Windows(25544, emptyList()),
+            ContactPlanner.windows(iss, pole, uk, 0.0, Instant.parse("2026-11-14T15:00:00Z"), 24) { poleHomeCheckpoints++ },
+        )
+        // Short-circuits after homeSpans is empty without searching the other station (only spansOf's single checkpoint).
+        assertEquals(1, poleHomeCheckpoints)
     }
 
     @Test

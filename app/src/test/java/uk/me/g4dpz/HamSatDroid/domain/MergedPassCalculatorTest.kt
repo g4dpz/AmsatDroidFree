@@ -61,8 +61,26 @@ class MergedPassCalculatorTest {
         assertEquals(expected, merged.passes.map { it.summary })
         assertEquals(0, merged.leftOutCount)
         assertTrue(merged.alwaysUp.isEmpty())
-        assertEquals(chosenSats.size, progress.size)
+        assertTrue("expected at least the final progress update", progress.isNotEmpty())
         assertEquals(chosenSats.size to chosenSats.size, progress.last())
+    }
+
+    @Test
+    fun `progress callbacks are coalesced on fast runs while always reporting completion`() = runBlocking {
+        val chosen = tles.take(15).map { it.catnum }.toSet()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        MergedPassCalculator(PassCalculator(), Dispatchers.Default).calculate(
+            allTles = tles,
+            chosen = chosen,
+            latitude = lat,
+            longitude = lon,
+            start = start,
+            hoursAhead = 6,
+            minElevationDeg = 0,
+            progressIntervalMillis = 10_000L,
+            onProgress = { done, total -> progress.add(done to total) },
+        )
+        assertEquals(listOf(chosen.size to chosen.size), progress)
     }
 
     @Test

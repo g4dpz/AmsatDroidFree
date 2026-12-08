@@ -38,9 +38,7 @@
 package uk.me.g4dpz.satellite
 
 import java.io.Serializable
-import java.util.Calendar
 import java.util.Date
-import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -70,6 +68,15 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
     /** Velocity vector of the satellite. Used to store the velocity for later calculations. */
     private val velocity = Vector4()
 
+    /** Reusable scratch vectors for synchronized position/observation/eclipse calculations. */
+    private val obsPos = Vector4()
+    private val obsVel = Vector4()
+    private val range = Vector4()
+    private val rgvel = Vector4()
+    private val sunVector = Vector4()
+    private val rho = Vector4()
+    private val earth = Vector4()
+
     /** Date/time at which the position and velocity were calculated */
     private var julUTC = 0.0
 
@@ -82,6 +89,20 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
 
     protected open fun calculateSDP4(tsince: Double) {}
 
+    private fun propagate(timeMillis: Long, sp: SatPos) {
+        satPos = sp
+        julUTC = calcCurrentDaynum(timeMillis) + 2444238.5
+
+        /* Convert satellite's epoch time to Julian and calculate time since epoch in minutes */
+        val tsince = (julUTC - julEpoch) * MINS_PER_DAY
+
+        if (tle.isDeepspace) {
+            calculateSDP4(tsince)
+        } else {
+            calculateSGP4(tsince)
+        }
+    }
+
     /**
      * Calculate the geodetic position of an object given its ECI position and time. It is intended to be used to
      * determine the ground track of a satellite. The calculations assume the earth to be an oblate spheroid as
@@ -89,8 +110,7 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
      *
      * Reference: The 1992 Astronomical Almanac, page K12.
      */
-    private fun calculateLatLonAlt(time: Double) {
-        val sp = satPos!!
+    private fun calculateLatLonAlt(time: Double, sp: SatPos) {
         sp.theta = atan2(position.y, position.x)
         sp.longitude = mod2PI(sp.theta - thetaGJD(time))
         val r = sqrt(sqr(position.x) + sqr(position.y))
@@ -103,8 +123,9 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         var converged: Boolean
         do {
             phi = sp.latitude
-            c = invert(sqrt(1.0 - e2 * sqr(sin(phi))))
-            sp.latitude = atan2(position.z + Satellite.EARTH_RADIUS_KM * c * e2 * sin(phi), r)
+            val sinPhi = sin(phi)
+            c = invert(sqrt(1.0 - e2 * sqr(sinPhi)))
+            sp.latitude = atan2(position.z + Satellite.EARTH_RADIUS_KM * c * e2 * sinPhi, r)
             converged = abs(sp.latitude - phi) < Satellite.EPSILON
         } while (i++ < 10 && !converged)
 
@@ -119,38 +140,69 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
     @Synchronized
     override fun getPosition(qth: GroundStationPosition, time: Date): SatPos {
         /* This is the stuff we need to do repetitively while tracking. */
-        satPos = SatPos()
-        julUTC = calcCurrentDaynum(time) + 2444238.5
-
-        /* Convert satellite's epoch time to Julian and calculate time since epoch in minutes */
-        val tsince = (julUTC - julEpoch) * MINS_PER_DAY
-
-        if (tle.isDeepspace) {
-            calculateSDP4(tsince)
-        } else {
-            calculateSGP4(tsince)
-        }
+        val sp = SatPos()
+        propagate(time.time, sp)
 
         /* Scale position and velocity vectors to km and km/sec */
         convertSatState(position, velocity)
 
-        /* Calculate velocity of satellite */
-        magnitude(velocity)
-
-        val squintVector = Vector4()
-
         /* All angles in rads. Distance in km. Velocity in km/S */
         /* Calculate satellite Azi, Ele, Range and Range-rate */
-        calculateObs(julUTC, position, velocity, qth, squintVector)
+        calculateObs(julUTC, position, velocity, qth, sp)
 
         /* Calculate satellite Lat North, Lon East and Alt. */
-        calculateLatLonAlt(julUTC)
+        calculateLatLonAlt(julUTC, sp)
 
-        val sp = satPos!!
-        sp.time = time
+        sp.timeMillis = time.time
         sp.isEclipsed = isEclipsed()
         sp.eclipseDepth = eclipseDepth
         return sp
+    }
+
+    /**
+     * Fast observation-only path (azimuth, elevation, range, rangeRate, horizon) for pass prediction and sky tracking.
+     * Skips geodetic lat/lon/alt convergence and solar eclipse math, and writes into [out] to avoid heap churn.
+     */
+    @Synchronized
+    internal fun getObservation(qth: GroundStationPosition, timeMillis: Long, out: SatPos = SatPos()): SatPos {
+        propagate(timeMillis, out)
+        convertSatState(position, velocity)
+        calculateObs(julUTC, position, velocity, qth, out)
+        out.timeMillis = timeMillis
+        return out
+    }
+
+    /**
+     * Propagates orbital vectors once and computes observer look angles for two ground stations (e.g. contact planner),
+     * skipping geodetic lat/lon/alt and solar eclipse math.
+     */
+    @Synchronized
+    internal fun calculateLookAnglesForTwo(
+        first: GroundStationPosition,
+        second: GroundStationPosition,
+        timeMillis: Long,
+        outFirst: SatPos,
+        outSecond: SatPos,
+    ) {
+        propagate(timeMillis, outFirst)
+        convertSatState(position, velocity)
+        calculateObs(julUTC, position, velocity, first, outFirst)
+        outFirst.timeMillis = timeMillis
+        calculateObs(julUTC, position, velocity, second, outSecond)
+        outSecond.phase = outFirst.phase
+        outSecond.timeMillis = timeMillis
+    }
+
+    /**
+     * Fast ground-track path (sub-satellite latitude, longitude, altitude) without observer look angles or eclipse math.
+     */
+    @Synchronized
+    internal fun calculateGroundTrackAt(timeMillis: Long, out: SatPos = SatPos()): SatPos {
+        propagate(timeMillis, out)
+        scaleVector(Satellite.EARTH_RADIUS_KM, position)
+        calculateLatLonAlt(julUTC, out)
+        out.timeMillis = timeMillis
+        return out
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -164,26 +216,17 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         positionVector: Vector4,
         velocityVector: Vector4,
         gsPos: GroundStationPosition,
-        squintVector: Vector4
+        sp: SatPos,
     ) {
-        val obsPos = Vector4()
-        val obsVel = Vector4()
-        val range = Vector4()
-        val rgvel = Vector4()
-
         calculateUserPosVel(julianUTC, gsPos, obsPos, obsVel)
 
         range.setXYZ(positionVector.x - obsPos.x, positionVector.y - obsPos.y, positionVector.z - obsPos.z)
-
-        /* Save these values globally for calculating squint angles later... */
-        squintVector.setXYZ(range.x, range.y, range.z)
-
         rgvel.setXYZ(velocityVector.x - obsVel.x, velocityVector.y - obsVel.y, velocityVector.z - obsVel.z)
 
         magnitude(range)
 
-        val sinLat = sin(Satellite.DEG2RAD * gsPos.latitude)
-        val cosLat = cos(Satellite.DEG2RAD * gsPos.latitude)
+        val sinLat = gsPos.sinLat
+        val cosLat = gsPos.cosLat
         val sinTheta = sin(gsPos.theta)
         val cosTheta = cos(gsPos.theta)
         val topS = sinLat * cosTheta * range.x + sinLat * sinTheta * range.y - cosLat * range.z
@@ -197,7 +240,6 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
             azim += Satellite.TWO_PI
         }
 
-        val sp = satPos!!
         sp.azimuth = azim
         sp.elevation = asin(topZ / range.w)
         sp.range = range.w
@@ -211,7 +253,7 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
                 elevation = 180 - elevation
             }
         }
-        sp.isAboveHorizon = (elevation - gsPos.getHorizonElevations()[sector]) > Satellite.EPSILON
+        sp.isAboveHorizon = (elevation - gsPos.horizonElevationAt(sector)) > Satellite.EPSILON
     }
 
     override fun willBeSeen(qth: GroundStationPosition): Boolean {
@@ -254,38 +296,23 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
     @Synchronized
     override fun calculateSatelliteVectors(time: Date) {
         // Re-initialize, object can contain data from previous calculations
-        satPos = SatPos()
-
-        // Date/time for which the satellite position and velocity are calculated
-        julUTC = calcCurrentDaynum(time) + 2444238.5
-
-        // Calculate time since epoch in minutes
-        val tsince = (julUTC - julEpoch) * MINS_PER_DAY
-
-        // Calculations of satellite position, no ground stations involved here yet
-        if (tle.isDeepspace) {
-            calculateSDP4(tsince)
-        } else {
-            calculateSGP4(tsince)
-        }
+        val sp = SatPos()
+        propagate(time.time, sp)
 
         // Scale position and velocity vectors to km and km/s
         convertSatState(position, velocity)
 
-        // Calculate the magnitude of the velocity of satellite
-        magnitude(velocity)
-
-        val sp = satPos!!
         sp.isEclipsed = isEclipsed()
         sp.eclipseDepth = eclipseDepth
-        sp.time = time
+        sp.timeMillis = time.time
     }
 
     /** Calculates the ground track (sub satellite point) of the already determined satellite position. */
     @Synchronized
     override fun calculateSatelliteGroundTrack(): SatPos {
-        calculateLatLonAlt(julUTC)
-        return satPos!!
+        val sp = satPos!!
+        calculateLatLonAlt(julUTC, sp)
+        return sp
     }
 
     /**
@@ -294,23 +321,25 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
      */
     @Synchronized
     override fun calculateSatPosForGroundStation(gsPos: GroundStationPosition): SatPos {
-        val squintVector = Vector4()
-        calculateObs(julUTC, position, velocity, gsPos, squintVector)
-        return satPos!!
+        val sp = satPos!!
+        calculateObs(julUTC, position, velocity, gsPos, sp)
+        return sp
     }
 
     protected fun getSatPos(): SatPos? = satPos
 
     /** Determines if the satellite is in sunlight. */
     private fun isEclipsed(): Boolean {
-        val sunVector = calculateSunVector()
+        calculateSunVector(sunVector)
 
         /* Calculates satellite's eclipse status and depth */
         /* Determine partial eclipse */
         val sdEarth = asin(EARTH_RADIUS / position.w)
-        val rho = Vector4.subtract(sunVector, position)
+        rho.setXYZ(sunVector.x - position.x, sunVector.y - position.y, sunVector.z - position.z)
+        magnitude(rho)
         val sdSun = asin(SOLAR_RADIUS / rho.w)
-        val earth = Vector4.scalarMultiply(position, -1.0)
+        earth.w = position.w
+        earth.setXYZ(-position.x, -position.y, -position.z)
         val delta = Vector4.angle(sunVector, earth)
 
         eclipseDepth = sdEarth - sdSun - delta
@@ -318,7 +347,7 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         return if (sdEarth < sdSun) false else eclipseDepth >= 0
     }
 
-    private fun calculateSunVector(): Vector4 {
+    private fun calculateSunVector(out: Vector4) {
         val mjd = julUTC - 2415020.0
         val year = 1900 + mjd / 365.25
         val solTime = (mjd + deltaEt(year) / SECS_PER_DAY) / 36525.0
@@ -341,7 +370,9 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         )
         r *= ASTRONOMICAL_UNIT
 
-        return Vector4(r, r * cos(lsa), r * sin(lsa) * cos(eps), r * sin(lsa) * sin(eps))
+        val sinLsa = sin(lsa)
+        out.w = r
+        out.setXYZ(r * cos(lsa), r * sinLsa * cos(eps), r * sinLsa * sin(eps))
     }
 
     /**
@@ -462,8 +493,9 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         /** Solar radius - km (IAU 76) */
         const val SOLAR_RADIUS = 6.96000E5
 
-        /** The time zone in which we do all the calculations. */
-        val TZ: TimeZone = TimeZone.getTimeZone("UTC:UTC")
+        /** 1979-12-31 00:00:00 UTC in milliseconds since the Unix epoch (3651 days). */
+        private const val SGP4_EPOCH_MILLIS = 315_446_400_000L
+        private const val MILLIS_PER_DAY = 86_400_000.0
 
         /**
          * Calculates the Julian Day of the Year: the Julian Date of day 0.0 of [theYear].
@@ -497,15 +529,8 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         }
 
         /** Returns the number of days since 31Dec79 00:00:00 UTC (daynum 0). */
-        private fun calcCurrentDaynum(date: Date): Double {
-            val now = date.time
-            val sgp4Epoch = Calendar.getInstance(TZ)
-            sgp4Epoch.clear()
-            sgp4Epoch.set(1979, 11, 31, 0, 0, 0)
-            val then = sgp4Epoch.timeInMillis
-            val millis = now - then
-            return millis / 1000.0 / 60.0 / 60.0 / 24.0
-        }
+        private fun calcCurrentDaynum(timeMillis: Long): Double =
+            (timeMillis - SGP4_EPOCH_MILLIS) / 1000.0 / 60.0 / 60.0 / 24.0
 
         fun sqr(arg: Double): Double = arg * arg
 
@@ -561,21 +586,13 @@ abstract class AbstractSatellite(final override val tle: TLE) : Satellite, Seria
         /** Converts the satellite's position and velocity vectors from normalized values to km and km/sec. */
         private fun convertSatState(pos: Vector4, vel: Vector4) {
             scaleVector(Satellite.EARTH_RADIUS_KM, pos)
-            scaleVector(Satellite.EARTH_RADIUS_KM * MINS_PER_DAY / SECS_PER_DAY, vel)
+            vel.multiply(Satellite.EARTH_RADIUS_KM * MINS_PER_DAY / SECS_PER_DAY)
         }
 
         private fun calculateUserPosVel(time: Double, gsPos: GroundStationPosition, obsPos: Vector4, obsVel: Vector4) {
-            gsPos.theta = mod2PI(thetaGJD(time) + Satellite.DEG2RAD * gsPos.longitude)
-            val c = invert(sqrt(1.0 + FLATTENING_FACTOR * (FLATTENING_FACTOR - 2) * sqr(sin(Satellite.DEG2RAD * gsPos.latitude))))
-            val sq = sqr(1.0 - FLATTENING_FACTOR) * c
-            val achcp = (Satellite.EARTH_RADIUS_KM * c + (gsPos.heightAMSL / 1000.0)) * cos(Satellite.DEG2RAD * gsPos.latitude)
-            obsPos.setXYZ(
-                achcp * cos(gsPos.theta), achcp * sin(gsPos.theta),
-                (Satellite.EARTH_RADIUS_KM * sq + (gsPos.heightAMSL / 1000.0)) * sin(Satellite.DEG2RAD * gsPos.latitude)
-            )
+            gsPos.theta = mod2PI(thetaGJD(time) + gsPos.lonRad)
+            obsPos.setXYZ(gsPos.obsAchcp * cos(gsPos.theta), gsPos.obsAchcp * sin(gsPos.theta), gsPos.obsZ)
             obsVel.setXYZ(-MFACTOR * obsPos.y, MFACTOR * obsPos.x, 0.0)
-            magnitude(obsPos)
-            magnitude(obsVel)
         }
 
         fun invert(value: Double): Double = 1.0 / value

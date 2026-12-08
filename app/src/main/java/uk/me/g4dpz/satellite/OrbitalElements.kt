@@ -42,13 +42,13 @@ data class OrbitalElements(
         require(eccentricity.isFinite() && eccentricity >= 0.0 && eccentricity < 1.0) {
             "Eccentricity out of range: $eccentricity"
         }
-        for ((label, v) in listOf(
-            "inclination" to inclination, "raan" to raan, "argument of perigee" to argPerigee,
-            "mean anomaly" to meanAnomaly, "bstar" to bstar, "mean motion dot" to meanMotionDot,
-            "mean motion ddot" to meanMotionDdot
-        )) {
-            require(v.isFinite()) { "$label is not a finite number" }
-        }
+        require(inclination.isFinite()) { "inclination is not a finite number" }
+        require(raan.isFinite()) { "raan is not a finite number" }
+        require(argPerigee.isFinite()) { "argument of perigee is not a finite number" }
+        require(meanAnomaly.isFinite()) { "mean anomaly is not a finite number" }
+        require(bstar.isFinite()) { "bstar is not a finite number" }
+        require(meanMotionDot.isFinite()) { "mean motion dot is not a finite number" }
+        require(meanMotionDdot.isFinite()) { "mean motion ddot is not a finite number" }
     }
 
     companion object {

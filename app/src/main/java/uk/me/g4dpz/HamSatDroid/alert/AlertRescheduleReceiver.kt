@@ -4,6 +4,8 @@ package uk.me.g4dpz.HamSatDroid.alert
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 
 /**
@@ -24,7 +26,18 @@ class AlertRescheduleReceiver : BroadcastReceiver() {
             else -> return
         }
         val app = context.applicationContext as HamSatDroidApp
-        AlertNotifier(context).ensureChannel()
-        PassAlertScheduler(context, app.passAlertStore, app.settings).rescheduleAll()
+        val pending: PendingResult? = goAsync()
+        if (pending == null) {
+            runBlocking { app.alertMutex.withLock { reschedule(app) } }
+            return
+        }
+        app.launchAlertWork(onUnlocked = { pending.finish() }) {
+            reschedule(app)
+        }
+    }
+
+    private fun reschedule(app: HamSatDroidApp) {
+        AlertNotifier(app).ensureChannel()
+        PassAlertScheduler(app, app.passAlertStore, app.settings).rescheduleAll()
     }
 }

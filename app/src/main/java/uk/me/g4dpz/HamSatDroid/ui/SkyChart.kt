@@ -29,16 +29,17 @@ import uk.me.g4dpz.HamSatDroid.domain.SkyGeometry
  * current position.
  *
  * The track path and the paints are built once (when the track, the size or the colours change), not every frame.
- * [rotationDegrees] is read only when drawing, so a changing value (the compass) redraws without rebuilding anything.
+ * [current] and [rotationDegrees] are read only when drawing, so live 1-second position updates and compass readings
+ * redraw the canvas without recomposing or rebuilding the track path and paints.
  *
  * @param track the pass as positions in the sky, or null for none
- * @param current where the satellite is now, or null if unknown
+ * @param current where the satellite is now, or null if unknown (read at draw time)
  * @param rotationDegrees how far to turn the chart; positive turns the chart clockwise
  */
 @Composable
 fun SkyChart(
     track: List<AzEl>?,
-    current: AzEl?,
+    current: () -> AzEl?,
     modifier: Modifier = Modifier,
     rotationDegrees: () -> Float = { 0f },
 ) {
@@ -57,22 +58,17 @@ fun SkyChart(
         modifier = modifier.fillMaxWidth().aspectRatio(1f).semantics { contentDescription = description }
             .drawWithCache {
                 val radius = SkyGeometry.chartRadius(size.width, size.height)
+                val radiusD = radius.toDouble()
                 val lineWidth = (2 * density + 0.5f).toInt().toFloat()
                 val fontSize = (18 * density + 0.5f).toInt().toFloat()
 
-                val offsets = track?.let { SkyGeometry.toScreenOffsets(it, radius.toDouble()) }
+                val offsets = track?.let { SkyGeometry.toScreenOffsets(it, radiusD) }
                 val trackPath = Path().apply {
                     if (offsets != null) {
                         for (i in 0 until offsets.size / 2) {
                             if (i == 0) moveTo(offsets[0], offsets[1]) else lineTo(offsets[2 * i], offsets[2 * i + 1])
                         }
                     }
-                }
-                val currentOffset = current?.takeIf { it.elevation > 0 }?.let {
-                    Offset(
-                        SkyGeometry.azElToX(it.azimuth, it.elevation, radius.toDouble()),
-                        -SkyGeometry.azElToY(it.azimuth, it.elevation, radius.toDouble()),
-                    )
                 }
 
                 val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -112,8 +108,15 @@ fun SkyChart(
                                 canvas.drawText(los, offsets[offsets.size - 2], offsets[offsets.size - 1], text)
                             }
 
-                            // where the satellite is now (only when above the horizon)
-                            if (currentOffset != null) drawCircle(colors.satellite, radius / 25f, currentOffset)
+                            // where the satellite is now (only when above the horizon), read at draw time
+                            val cur = current()
+                            if (cur != null && cur.elevation > 0) {
+                                val currentOffset = Offset(
+                                    SkyGeometry.azElToX(cur.azimuth, cur.elevation, radiusD),
+                                    -SkyGeometry.azElToY(cur.azimuth, cur.elevation, radiusD),
+                                )
+                                drawCircle(colors.satellite, radius / 25f, currentOffset)
+                            }
                         }
                     }
                 }

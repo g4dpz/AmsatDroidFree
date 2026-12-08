@@ -66,6 +66,7 @@ class MergedPassCalculator(
         hoursAhead: Int,
         minElevationDeg: Int,
         noPassSearchHours: Int = 24,
+        progressIntervalMillis: Long = PROGRESS_INTERVAL_MILLIS,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): MergedPassResult {
         val selection = SatelliteChoice.forSearch(allTles, chosen)
@@ -86,6 +87,8 @@ class MergedPassCalculator(
         var rejected = 0
         var anyBelowMinimum = false
         var done = 0
+        val intervalNanos = progressIntervalMillis.coerceAtLeast(0L) * 1_000_000L
+        var lastReportNanos = System.nanoTime()
 
         channelFlow {
             for (tle in selection.tles) {
@@ -112,7 +115,11 @@ class MergedPassCalculator(
                 OneOutcome.BelowMinimum -> anyBelowMinimum = true
                 OneOutcome.LeftOut -> rejected++
             }
-            onProgress(done, total)
+            val nowNanos = System.nanoTime()
+            if (done == total || intervalNanos == 0L || nowNanos - lastReportNanos >= intervalNanos) {
+                lastReportNanos = nowNanos
+                onProgress(done, total)
+            }
         }
 
         allPasses.sortWith(compareBy<CalculatedPass> { it.summary.start }.thenBy { it.summary.satName })
@@ -170,6 +177,9 @@ class MergedPassCalculator(
     }
 
     companion object {
+        /** Coalesces rapid per-satellite completions so large runs do not flood Compose with state updates. */
+        const val PROGRESS_INTERVAL_MILLIS = 50L
+
         /** Chosen satellites in [allTles] that are stationary and currently above the horizon from [latitude]/[longitude]. */
         fun alwaysUp(
             allTles: List<TLE>,

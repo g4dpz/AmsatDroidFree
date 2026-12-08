@@ -123,6 +123,8 @@ class AppViewModel(
 
     /** The current elements of every satellite (for the overview); changes when new keps are loaded. */
     val tles: StateFlow<List<TLE>> = _tles.asStateFlow()
+    @Volatile
+    private var tlesByCatnum: Map<Int, TLE> = emptyMap()
     private var kepsModified: Long? = null
     private var calcJob: Job? = null
 
@@ -181,7 +183,7 @@ class AppViewModel(
     // ---- selections -------------------------------------------------------------------------------------------------
 
     fun selectSatellite(catnum: Int) {
-        if (_tles.value.none { it.catnum == catnum }) return
+        if (catnum !in tlesByCatnum) return
         settings.selectedCatnum.value = catnum
         // A selected pass belongs to one satellite; the sky view prefers it to the satellite, so leaving it selected
         // would show the old satellite's chart and Doppler frequencies after choosing another.
@@ -232,7 +234,7 @@ class AppViewModel(
      * chosen range) it is added to the list, so the sky view always has it.
      */
     fun showPass(pass: PassSummary) {
-        if (_tles.value.none { it.catnum == pass.catnum }) return
+        if (pass.catnum !in tlesByCatnum) return
         if (_state.value.mode == PassesMode.MINE) {
             _state.update {
                 it.copy(
@@ -293,7 +295,7 @@ class AppViewModel(
         hours: Int,
         keepSelected: PassSummary?,
     ) {
-        val tle = _tles.value.firstOrNull { it.catnum == current.selectedCatnum } ?: return
+        val tle = current.selectedCatnum?.let { tlesByCatnum[it] } ?: return
 
         calcJob?.cancel()
         // The library call cannot be interrupted, so a cancelled job only notices after it returns. Its finally block
@@ -703,6 +705,10 @@ class AppViewModel(
 
     private fun apply(loaded: LoadedKeps, preferred: Int?) {
         viewModelScope.launch { onDataChanged() }
+        // Keep the first record per catnum (matching firstOrNull semantics) for O(1) lookups.
+        val index = LinkedHashMap<Int, TLE>(loaded.tles.size)
+        for (tle in loaded.tles) index.putIfAbsent(tle.catnum, tle)
+        tlesByCatnum = index
         _tles.value = loaded.tles
         val items = loaded.tles
             .map { SatelliteItem(it.catnum, it.name, ElementAge.epochMillis(it)) }
@@ -729,7 +735,7 @@ class AppViewModel(
     // ---- for the sky and map screens --------------------------------------------------------------------------------
 
     /** The elements for [catnum], or null if it is not in the current list. */
-    fun tleFor(catnum: Int): TLE? = _tles.value.firstOrNull { it.catnum == catnum }
+    fun tleFor(catnum: Int): TLE? = tlesByCatnum[catnum]
 
     /**
      * A new ground station at the home location, or null if the location in settings is not valid. Each caller gets

@@ -271,6 +271,9 @@ class TLE : Serializable {
             return TLE(elements)
         }
 
+        /** Builds a TLE from elements that have already passed [OrbitalElements.validate]. */
+        internal fun fromValidatedElements(elements: OrbitalElements): TLE = TLE(elements)
+
         /**
          * Reads a file of three-line element sets (name, line 1, line 2).
          *

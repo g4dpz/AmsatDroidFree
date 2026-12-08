@@ -38,8 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
@@ -58,7 +62,6 @@ import uk.me.g4dpz.HamSatDroid.domain.PassSummary
 import uk.me.g4dpz.HamSatDroid.domain.SkyGeometry
 import uk.me.g4dpz.HamSatDroid.domain.SkyReading
 import uk.me.g4dpz.HamSatDroid.ui.components.KeepScreenOn
-import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import uk.me.g4dpz.HamSatDroid.utils.IaruLocator
 import uk.me.g4dpz.satellite.SatelliteFactory
 import java.util.Date
@@ -103,17 +106,32 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
         }
     }
 
-    // The live position: refreshed only while the screen is visible.
+    // The live position: refreshed only while the screen is visible. Passed down as State<SkyReading?> so 1-second
+    // updates only redraw the chart and recompose the live readout / Doppler / aim sections, not the whole screen.
     val satellite = remember(tle) { tle?.let { SatelliteFactory.createSatellite(it) } }
-    val tick by rememberTicker(POSITION_REFRESH_MILLIS)
-    val reading by produceState<SkyReading?>(null, satellite, tick) {
+    val homeLat by settings.homeLat.state.collectAsStateWithLifecycle()
+    val homeLon by settings.homeLon.state.collectAsStateWithLifecycle()
+    val home = remember(homeLat, homeLon) { viewModel.newGroundStation() }
+    val homeGridSquare = remember(home) { home?.let { IaruLocator(it.latitude, it.longitude).toMaidenhead() } }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val readingState = produceState<SkyReading?>(null, satellite, homeLat, homeLon, lifecycleOwner) {
         val s = satellite
-        value = if (s == null) null else withContext(Dispatchers.Default) {
-            viewModel.newGroundStation()?.let { SkyReading.from(s.getPosition(it, Date())) }
+        if (s == null) {
+            value = null
+            return@produceState
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val station = viewModel.newGroundStation()
+            if (station == null) {
+                value = null
+                return@repeatOnLifecycle
+            }
+            while (true) {
+                value = withContext(Dispatchers.Default) { SkyReading.from(s.getPosition(station, Date())) }
+                delay(POSITION_REFRESH_MILLIS)
+            }
         }
     }
-
-    val home = remember(activeCatnum) { viewModel.newGroundStation() }
 
     // Compass and aim both need the sensors; aim implies the compass is read even if chart rotation is off.
     val compassEnabled by settings.compassEnabled.state.collectAsStateWithLifecycle()
@@ -163,13 +181,13 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
             }
         }
 
-        if (home != null) {
+        if (home != null && homeGridSquare != null) {
             Text(
                 stringResource(R.string.sky_home_position, formats.coordinate(home.latitude), formats.coordinate(home.longitude)),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                stringResource(R.string.sky_home_gridsquare, IaruLocator(home.latitude, home.longitude).toMaidenhead()),
+                stringResource(R.string.sky_home_gridsquare, homeGridSquare),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -187,7 +205,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
         // Keep the chart a sensible size on wide panes, centred
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             SkyChart(
-                track = track, current = reading?.azEl,
+                track = track, current = { readingState.value?.azEl },
                 modifier = Modifier.widthIn(max = MAX_CHART_WIDTH),
                 rotationDegrees = chartRotation,
             )
@@ -198,7 +216,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
                 orientationState = orientation,
                 pointingAxis = pointingAxis,
                 declination = declination,
-                target = reading?.azEl,
+                readingState = readingState,
                 pass = pass,
                 satelliteName = state.activeSatelliteName,
                 formats = formats,
@@ -206,16 +224,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
             )
         }
 
-        reading?.let { r ->
-            Text(stringResource(R.string.sky_satellite_position), style = MaterialTheme.typography.titleSmall)
-            Column {
-                Text(stringResource(R.string.sky_elevation, formats.integer(r.elevationDeg)))
-                Text(stringResource(R.string.sky_azimuth, formats.integer(r.azimuthDeg)))
-                Text(stringResource(R.string.sky_latitude, formats.twoDecimals(r.latitudeDeg)))
-                Text(stringResource(R.string.sky_longitude, formats.twoDecimals(r.longitudeDeg)))
-                Text(stringResource(R.string.sky_range, formats.integer(r.rangeKm)))
-            }
-        }
+        SatellitePositionSection(readingState, formats)
 
         val catnum = tle?.catnum
         if (catnum != null) {
@@ -224,9 +233,23 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
                 .collectAsStateWithLifecycle()
             DopplerCard(
                 modes = remember(database, catnum) { database.modesForNoradId(catnum) },
-                reading = reading,
+                readingState = readingState,
             )
         }
+    }
+}
+
+/** Reads [readingState] in its own scope so 1-second updates recompose only these five lines. */
+@Composable
+private fun SatellitePositionSection(readingState: State<SkyReading?>, formats: DisplayFormats) {
+    val r = readingState.value ?: return
+    Text(stringResource(R.string.sky_satellite_position), style = MaterialTheme.typography.titleSmall)
+    Column {
+        Text(stringResource(R.string.sky_elevation, formats.integer(r.elevationDeg)))
+        Text(stringResource(R.string.sky_azimuth, formats.integer(r.azimuthDeg)))
+        Text(stringResource(R.string.sky_latitude, formats.twoDecimals(r.latitudeDeg)))
+        Text(stringResource(R.string.sky_longitude, formats.twoDecimals(r.longitudeDeg)))
+        Text(stringResource(R.string.sky_range, formats.integer(r.rangeKm)))
     }
 }
 
@@ -237,7 +260,7 @@ fun SkyContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
  * read-only; when the satellite has no modes the card says so. Frequencies are not entered by the user.
  */
 @Composable
-private fun DopplerCard(modes: List<TransponderMode>, reading: SkyReading?) {
+private fun DopplerCard(modes: List<TransponderMode>, readingState: State<SkyReading?>) {
     val formats = rememberDisplayFormats()
     var selectedType by rememberSaveable(modes) { mutableStateOf<String?>(null) }
     val selected = modes.firstOrNull { it.type == selectedType } ?: modes.firstOrNull()
@@ -257,13 +280,20 @@ private fun DopplerCard(modes: List<TransponderMode>, reading: SkyReading?) {
                 modifier = Modifier.fillMaxWidth(),
             )
             selected?.let { mode ->
-                if (reading != null && reading.elevationDeg < 0) {
-                    Text(stringResource(R.string.doppler_not_visible), style = MaterialTheme.typography.bodySmall)
-                }
-                FrequencyLines(mode, reading?.rangeRateKmS, formats)
+                LiveDopplerReadout(mode, readingState, formats)
             }
         }
     }
+}
+
+/** Reads [readingState] inside the Doppler readout so the mode dropdown does not recompose every second. */
+@Composable
+private fun LiveDopplerReadout(mode: TransponderMode, readingState: State<SkyReading?>, formats: DisplayFormats) {
+    val reading = readingState.value
+    if (reading != null && reading.elevationDeg < 0) {
+        Text(stringResource(R.string.doppler_not_visible), style = MaterialTheme.typography.bodySmall)
+    }
+    FrequencyLines(mode, reading?.rangeRateKmS, formats)
 }
 
 @Composable
@@ -324,14 +354,15 @@ private fun AimPanel(
     orientationState: State<Orientation?>,
     pointingAxis: PointingAxis,
     declination: Double,
-    target: AzEl?,
+    readingState: State<SkyReading?>,
     pass: PassSummary?,
     satelliteName: String?,
     formats: DisplayFormats,
     compassAvailable: Boolean,
 ) {
-    // Read here, inside the panel, so a compass reading redraws only this panel and not the whole sky screen.
+    // Read here, inside the panel, so compass and 1-second readings redraw only this panel and not the whole sky screen.
     val orientation = orientationState.value
+    val target = readingState.value?.azEl
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!compassAvailable) {
             Text(stringResource(R.string.aim_no_compass), style = MaterialTheme.typography.bodyMedium)

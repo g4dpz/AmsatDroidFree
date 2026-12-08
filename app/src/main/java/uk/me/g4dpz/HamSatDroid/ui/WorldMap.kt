@@ -39,13 +39,15 @@ private const val WORLD_PICTURE_WIDTH = 1280f
  * red night the photograph and icons are filtered to dim red, the track is drawn bright and thick, and the footprint
  * bright and dashed (see [ChartColors.RedNight]).
  *
- * Paths are built when the data, the size or the colours change, not every frame.
+ * Static layers (the ground track path, map pieces, home position, strokes) are built when the track, size, centre or
+ * colours change. [footprint] and [satellite] are read at draw time so 1-second position updates redraw without
+ * recomposing or rebuilding the track path.
  */
 @Composable
 fun WorldMap(
     track: List<GeoPoint>?,
-    footprint: List<GeoPoint>?,
-    satellite: GeoPoint?,
+    footprint: () -> List<GeoPoint>?,
+    satellite: () -> GeoPoint?,
     home: GeoPoint?,
     modifier: Modifier = Modifier,
     /** The longitude in the middle of the map; 0 is the original map, anything else wraps the picture round. */
@@ -63,30 +65,28 @@ fun WorldMap(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
+                val wD = w.toDouble()
+                val hD = h.toDouble()
                 val strokeWidth = 2f * density
                 val iconScale = max(w / WORLD_PICTURE_WIDTH, density * 0.75f)
 
-                fun pathOf(points: List<GeoPoint>?): Path = Path().apply {
+                fun fillPath(path: Path, points: List<GeoPoint>?) {
+                    path.rewind()
                     if (points != null) {
-                        for (line in MapProjection.polylines(points, w.toDouble(), h.toDouble(), centreLongitudeDeg)) {
-                            moveTo(line[0], line[1])
-                            for (i in 1 until line.size / 2) lineTo(line[2 * i], line[2 * i + 1])
+                        for (line in MapProjection.polylines(points, wD, hD, centreLongitudeDeg)) {
+                            path.moveTo(line[0], line[1])
+                            for (i in 1 until line.size / 2) path.lineTo(line[2 * i], line[2 * i + 1])
                         }
                     }
                 }
 
-                val trackPath = pathOf(track)
-                val footprintPath = pathOf(footprint)
+                val trackPath = Path().also { fillPath(it, track) }
+                val footprintPath = Path()
+                var lastFootprint: List<GeoPoint>? = null
                 val homeAt = home?.let {
                     Pair(
-                        MapProjection.x(it.longitudeDeg, w.toDouble(), centreLongitudeDeg),
-                        MapProjection.y(it.latitudeDeg, h.toDouble()),
-                    )
-                }
-                val satelliteAt = satellite?.let {
-                    Pair(
-                        MapProjection.x(it.longitudeDeg, w.toDouble(), centreLongitudeDeg),
-                        MapProjection.y(it.latitudeDeg, h.toDouble()),
+                        MapProjection.x(it.longitudeDeg, wD, centreLongitudeDeg),
+                        MapProjection.y(it.latitudeDeg, hD),
                     )
                 }
                 // The picture has longitude -180 at its left edge; with another centre it is drawn in two pieces.
@@ -106,13 +106,13 @@ fun WorldMap(
                 )
                 val filter = colors.mapImageFilter
 
-                fun DrawScope.icon(image: ImageBitmap, at: Pair<Double, Double>) {
+                fun DrawScope.icon(image: ImageBitmap, x: Double, y: Double) {
                     val iw = max(1, (image.width * iconScale).roundToInt())
                     val ih = max(1, (image.height * iconScale).roundToInt())
                     drawImage(
                         image,
                         srcSize = IntSize(image.width, image.height),
-                        dstOffset = IntOffset((at.first - iw / 2.0).roundToInt(), (at.second - ih / 2.0).roundToInt()),
+                        dstOffset = IntOffset((x - iw / 2.0).roundToInt(), (y - ih / 2.0).roundToInt()),
                         dstSize = IntSize(iw, ih),
                         colorFilter = colors.mapIconFilter,
                         filterQuality = FilterQuality.Medium,
@@ -120,6 +120,11 @@ fun WorldMap(
                 }
 
                 onDrawBehind {
+                    val currentFootprint = footprint()
+                    if (currentFootprint !== lastFootprint) {
+                        lastFootprint = currentFootprint
+                        fillPath(footprintPath, currentFootprint)
+                    }
                     for (piece in pieces) {
                         drawImage(
                             world,
@@ -133,8 +138,14 @@ fun WorldMap(
                     }
                     drawPath(trackPath, colors.mapTrack, style = trackStroke)
                     drawPath(footprintPath, colors.mapFootprint, style = footprintStroke)
-                    homeAt?.let { icon(homeIcon, it) }
-                    satelliteAt?.let { icon(satelliteIcon, it) }
+                    homeAt?.let { icon(homeIcon, it.first, it.second) }
+                    satellite()?.let { sat ->
+                        icon(
+                            satelliteIcon,
+                            MapProjection.x(sat.longitudeDeg, wD, centreLongitudeDeg),
+                            MapProjection.y(sat.latitudeDeg, hD),
+                        )
+                    }
                 }
             },
     )

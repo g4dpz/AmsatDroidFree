@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uk.me.g4dpz.HamSatDroid.alert.AlertNotifier
+import uk.me.g4dpz.HamSatDroid.alert.PassAlertScheduler
 import uk.me.g4dpz.HamSatDroid.alert.PassAlertStore
 import uk.me.g4dpz.HamSatDroid.data.FileStore
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
@@ -30,6 +33,9 @@ open class HamSatDroidApp : Application() {
 
     /** The pass alerts the user has set. Shared so the UI and the broadcast receivers see the same list. */
     val passAlertStore: PassAlertStore by lazy { PassAlertStore(FileStore(filesDir)) }
+
+    /** Serialises alert store mutations with their alarm and notification side effects across screens and settings. */
+    val alertMutex: Mutex = Mutex()
 
     private val _transponderDatabase = MutableStateFlow(TransponderDatabase.EMPTY)
 
@@ -69,5 +75,27 @@ open class HamSatDroidApp : Application() {
      */
     fun reloadTransponderDatabase() {
         _transponderDatabase.value = createTransponderDatabaseRepository(this).load().database
+    }
+
+    /**
+     * Runs [block] off the main thread while holding [alertMutex], surviving screen and receiver lifecycles.
+     * Optional [onUnlocked] runs immediately after releasing [alertMutex] (for work that shouldn't hold the lock,
+     * such as multi-second TTS or finishing a BroadcastReceiver PendingResult).
+     */
+    fun launchAlertWork(onUnlocked: () -> Unit = {}, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                alertMutex.withLock { block() }
+            } finally {
+                onUnlocked()
+            }
+        }
+    }
+
+    /** Reschedules all pass alerts off the main thread (survives leaving the Settings screen). */
+    fun rescheduleAlerts() {
+        launchAlertWork {
+            PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll()
+        }
     }
 }

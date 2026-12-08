@@ -80,12 +80,17 @@ fun OverviewScreen(
     
     val formats = rememberDisplayFormats()
     val passColors = passCardColors()
-    // Checked each second, but the screen is redrawn only when the list itself changes (a pass ends), not every tick
-    // A pass in progress already shown under Up now is not listed again below it
-    val upNowShown = upNow.filter { it.catnum in state.results }.map { it.catnum }.toSet()
-    val upcoming by remember(state.results, state.minElevation, upNowShown) {
+    // Memoised so composition doesn't rebuild the Up-now filter and sorted list on every redraw.
+    val upNowRows = remember(upNow, state.results) { upNow.filter { it.catnum in state.results } }
+    val upNowShown = remember(upNowRows) { upNowRows.mapTo(HashSet()) { it.catnum } }
+    val sortedUpcoming = remember(state.results, state.minElevation) {
+        OverviewRows.sortedUpcoming(state.results.values, state.minElevation)
+    }
+    // Checked each second, redrawing only when a pass ends or moves under Up now, without re-sorting.
+    val upcoming by remember(sortedUpcoming, upNowShown) {
         derivedStateOf {
-            OverviewRows.upcoming(state.results.values, state.minElevation, Instant.ofEpochMilli(tickerState.value), upNowShown)
+            val now = Instant.ofEpochMilli(tickerState.value)
+            sortedUpcoming.filterNot { it.isOver(now) || (it.isInProgress(now) && it.catnum in upNowShown) }
         }
     }
 
@@ -175,13 +180,13 @@ fun OverviewScreen(
             }
             if (state.foundCount == 0) return@LazyColumn
             item(key = "up-now-title") { SectionHeading(stringResource(R.string.overview_up_now)) }
-            if (upNow.none { it.catnum in state.results }) {
+            if (upNowRows.isEmpty()) {
                 item(key = "up-now-none") {
                     Text(stringResource(R.string.overview_none_up), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             // The up-now rows refresh every few seconds; until then, drop any satellite no longer in the results
-            items(upNow.filter { it.catnum in state.results }, key = { "now-${it.catnum}" }) { row ->
+            items(upNowRows, key = { "now-${it.catnum}" }) { row ->
                 UpNowCard(
                     row, alertLeadMinutes, tickerState, passColors, formats,
                     hasAlert = row.pass?.let { alerts.hasAlert(it) } ?: false,

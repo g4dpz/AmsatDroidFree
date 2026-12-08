@@ -22,7 +22,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import uk.me.g4dpz.HamSatDroid.alert.AlertNotifier
@@ -43,13 +48,24 @@ class AlertController internal constructor(
     private val context: Context,
     private val snackbar: SnackbarHostState,
     private val scope: kotlinx.coroutines.CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val app = context.applicationContext as HamSatDroidApp
     private val store = app.passAlertStore
     private val scheduler = PassAlertScheduler(context, store, app.settings)
 
-    var alerts by mutableStateOf(store.all())
+    var alerts by mutableStateOf<List<PassAlert>>(emptyList())
         private set
+
+    init {
+        // Load stored alerts off the main thread under alertMutex so we never read stale state while a departing
+        // controller's NonCancellable mutation is pending or overwrite a newer toggle refresh.
+        scope.launch {
+            app.alertMutex.withLock {
+                alerts = withContext(ioDispatcher) { store.all() }
+            }
+        }
+    }
 
     /** A pass waiting for the notification permission answer; set an alert for it once granted. */
     internal var pendingAfterPermission: PassAlert? = null
@@ -63,8 +79,8 @@ class AlertController internal constructor(
 
     fun hasAlert(pass: PassSummary): Boolean = alerts.any { it.isSamePass(pass) }
 
-    private fun refresh() {
-        alerts = store.all()
+    private suspend fun refresh() {
+        alerts = withContext(ioDispatcher) { store.all() }
     }
 
     private fun message(resId: Int, arg: String) {
@@ -73,8 +89,13 @@ class AlertController internal constructor(
 
     /** Called by the UI when the notification permission is granted. */
     internal fun onNotificationsGranted() {
-        pendingAfterPermission?.let { set(it) }
+        val pending = pendingAfterPermission
         pendingAfterPermission = null
+        if (pending != null) {
+            scope.launch {
+                app.alertMutex.withLock { setLocked(pending) }
+            }
+        }
     }
 
     internal fun onNotificationsDenied() {
@@ -84,73 +105,102 @@ class AlertController internal constructor(
 
     /** Toggles the alert for [pass], asking for the notification permission first if it is needed. */
     fun toggle(pass: PassSummary) {
-        val alert = PassAlert.from(pass)
-        // Clear the alerts as stored: their notifications and alarms are registered under the stored ids, which may
-        // differ from this prediction's id by a few seconds of AOS. There can be more than one for the pass on a
-        // device that set it from both screens before passes were matched by overlap.
-        val existing = store.findAll(alert.catnum, alert.aosMillis, alert.losMillis)
-        if (existing.isNotEmpty()) {
-            clear(existing)
-            return
+        scope.launch {
+            val alert = PassAlert.from(pass)
+            app.alertMutex.withLock {
+                // Clear the alerts as stored: their notifications and alarms are registered under the stored ids, which may
+                // differ from this prediction's id by a few seconds of AOS. There can be more than one for the pass on a
+                // device that set it from both screens before passes were matched by overlap.
+                val existing = withContext(ioDispatcher) {
+                    store.findAll(alert.catnum, alert.aosMillis, alert.losMillis)
+                }
+                if (existing.isNotEmpty()) {
+                    clearLocked(existing)
+                    return@withLock
+                }
+                if (alert.hasEnded(System.currentTimeMillis())) {
+                    scope.launch { snackbar.showSnackbar(context.getString(R.string.alert_pass_over)) }
+                    return@withLock
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingAfterPermission = alert
+                    permissionLauncher?.invoke()
+                    return@withLock
+                }
+                setLocked(alert)
+            }
         }
-        if (alert.hasEnded(System.currentTimeMillis())) {
-            scope.launch { snackbar.showSnackbar(context.getString(R.string.alert_pass_over)) }
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingAfterPermission = alert
-            permissionLauncher?.invoke()
-            return
-        }
-        set(alert)
     }
 
-    private fun set(alert: PassAlert) {
-        val replaced = try {
-            store.add(alert)
-        } catch (e: IOException) {
+    /** Must be called while holding [HamSatDroidApp.alertMutex]. */
+    private suspend fun setLocked(alert: PassAlert) {
+        // Store write + alarm/notification side effects run together under NonCancellable so leaving the screen
+        // mid-operation can never leave stored alerts and registered alarms out of sync.
+        val error: IOException? = withContext(NonCancellable + ioDispatcher) {
+            val replaced = try {
+                store.add(alert)
+            } catch (e: IOException) {
+                return@withContext e
+            }
+            // An alert for the same pass under another id (set while the permission dialog was up, say) is replaced;
+            // its alarms and notification would otherwise fire alongside the new ones.
+            val notifier = AlertNotifier(context)
+            for (old in replaced) {
+                scheduler.cancel(old)
+                notifier.show(old, stage = null)
+            }
+            scheduler.schedule(alert)
+            null
+        }
+        if (error != null) {
             // Not stored, so not scheduled either: the receiver would find nothing when the alarm fired.
-            message(R.string.alert_save_failed, e.message ?: e.javaClass.simpleName)
+            message(R.string.alert_save_failed, error.message ?: error.javaClass.simpleName)
             return
         }
-        // An alert for the same pass under another id (set while the permission dialog was up, say) is replaced;
-        // its alarms and notification would otherwise fire alongside the new ones.
-        for (old in replaced) {
-            scheduler.cancel(old)
-            AlertNotifier(context).show(old, stage = null)
-        }
-        scheduler.schedule(alert)
         refresh()
         message(R.string.alert_set, alert.satName)
         maybeOfferExactAlarms()
     }
 
-    private fun clear(existing: List<PassAlert>) {
-        val removed = try {
-            store.removeAll(existing.map { it.id }.toSet())
-            true
-        } catch (e: IOException) {
-            // Still in the file, so the bell stays; their alarms and notifications go regardless, and the next
-            // successful write (a later clear, or the receiver's prune) drops them.
-            message(R.string.alert_save_failed, e.message ?: e.javaClass.simpleName)
-            false
-        }
-        val notifier = AlertNotifier(context)
-        for (alert in existing) {
-            scheduler.cancel(alert)
-            notifier.show(alert, stage = null)
+    /** Must be called while holding [HamSatDroidApp.alertMutex]. */
+    private suspend fun clearLocked(existing: List<PassAlert>) {
+        // Store deletion + alarm/notification cancellation run together under NonCancellable so an ongoing
+        // notification is never orphaned if the user leaves the screen while the file is being written.
+        val error: IOException? = withContext(NonCancellable + ioDispatcher) {
+            val writeError = try {
+                store.removeAll(existing.map { it.id }.toSet())
+                null
+            } catch (e: IOException) {
+                e
+            }
+            val notifier = AlertNotifier(context)
+            for (alert in existing) {
+                scheduler.cancel(alert)
+                notifier.show(alert, stage = null)
+            }
+            writeError
         }
         refresh()
-        if (removed) message(R.string.alert_cleared, existing.first().satName)
+        if (error != null) {
+            // Still in the file, so the bell stays; their alarms and notifications go regardless, and the next
+            // successful write (a later clear, or the receiver's prune) drops them.
+            message(R.string.alert_save_failed, error.message ?: error.javaClass.simpleName)
+        } else {
+            message(R.string.alert_cleared, existing.first().satName)
+        }
     }
 
     /** Reschedule everything after the lead time changes. */
     fun rescheduleAll() {
-        scheduler.rescheduleAll()
-        refresh()
+        scope.launch {
+            app.alertMutex.withLock {
+                withContext(NonCancellable + ioDispatcher) { scheduler.rescheduleAll() }
+                refresh()
+            }
+        }
     }
 
     private fun maybeOfferExactAlarms() {

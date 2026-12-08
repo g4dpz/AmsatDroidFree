@@ -526,4 +526,24 @@ class KepsRepositoryTest {
         val decoded = KepsJson.decode(KepsJson.encode(StoredKeps("X", 1, OmmJsonParser.parse(celestrakJson).elements)))!!
         decoded.elements.forEach(OrbitalElements::validate)
     }
+
+    @Test
+    fun decodeFetchedAtMillisReadsHeaderWithoutDecodingElements() {
+        val encoded = KepsJson.encode(StoredKeps("AMATEUR_CELESTRAK", 1_750_000_000_000L, OmmJsonParser.parse(celestrakJson).elements))
+        assertEquals(1_750_000_000_000L, KepsJson.decodeFetchedAtMillis(encoded))
+
+        // Works regardless of key order, including nested arrays and escaped quotes in names
+        val reversedOrder = """{"elements":[{"name":"SAT \"A\" [1]","catnum":1}],"source":"X","fetchedAtMillis":987654321,"schema":1}"""
+        assertEquals(987654321L, KepsJson.decodeFetchedAtMillis(reversedOrder))
+
+        // Rejects wrong schema, non-positive timestamps, truncated JSON, missing required fields, and corrupt JSON
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":2,"source":"X","fetchedAtMillis":999,"elements":[]}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":0,"elements":[]}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"fetchedAtMillis":987654321"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321,"elements":[{"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321,"elements":[]} trailing"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("{ not valid json"))
+        assertNull(KepsJson.decodeFetchedAtMillis(""))
+    }
 }

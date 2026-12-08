@@ -65,6 +65,7 @@ class DeepSpaceSatellite(tle: TLE) : AbstractSatellite(tle), Serializable {
     private var sdp4Init = false
     private val dsv = DeepSpaceValueObject()
     private val deep = DeepSpaceCalculator()
+    private val temp = DoubleArray(12)
 
     init {
         initSDP4()
@@ -76,7 +77,7 @@ class DeepSpaceSatellite(tle: TLE) : AbstractSatellite(tle), Serializable {
      */
     @Synchronized
     override fun calculateSDP4(tsince: Double) {
-        val temp = DoubleArray(12)
+        val temp = this.temp
 
         /* Initialization */
         if (!sdp4Init) {
@@ -104,7 +105,7 @@ class DeepSpaceSatellite(tle: TLE) : AbstractSatellite(tle), Serializable {
 
         val xl = dsv.xll + dsv.omgadf + dsv.xnode
         val beta = sqrt(1.0 - dsv.em * dsv.em)
-        dsv.xn = Satellite.XKE / a.pow(1.5)
+        dsv.xn = Satellite.XKE / (a * sqrt(a))
 
         /* Long period periodics */
         val axn = dsv.em * cos(dsv.omgadf)

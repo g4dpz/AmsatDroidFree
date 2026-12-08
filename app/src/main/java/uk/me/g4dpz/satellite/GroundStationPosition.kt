@@ -37,6 +37,10 @@
  */
 package uk.me.g4dpz.satellite
 
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
 /**
  * The location of the Satellite Ground Station.
  *
@@ -53,10 +57,28 @@ class GroundStationPosition @JvmOverloads constructor(
 ) {
     var theta: Double = 0.0
 
+    internal val latRad: Double = Satellite.DEG2RAD * latitude
+    internal val lonRad: Double = Satellite.DEG2RAD * longitude
+    internal val sinLat: Double = sin(latRad)
+    internal val cosLat: Double = cos(latRad)
+    internal val obsAchcp: Double
+    internal val obsZ: Double
+
+    init {
+        val c = 1.0 / sqrt(1.0 + FLATTENING_FACTOR * (FLATTENING_FACTOR - 2) * (sinLat * sinLat))
+        val sq = (1.0 - FLATTENING_FACTOR) * (1.0 - FLATTENING_FACTOR) * c
+        val altKm = heightAMSL / 1000.0
+        obsAchcp = (Satellite.EARTH_RADIUS_KM * c + altKm) * cosLat
+        obsZ = (Satellite.EARTH_RADIUS_KM * sq + altKm) * sinLat
+    }
+
     private val horizonElevations = IntArray(HORIZON_SECTORS)
 
     /** @return a copy of the 36 horizon elevations, one per 10 degree sector */
     fun getHorizonElevations(): IntArray = horizonElevations.copyOf()
+
+    /** Direct read for the orbit engine without copying the array on every observation. */
+    internal fun horizonElevationAt(sector: Int): Int = horizonElevations[sector]
 
     @Throws(IllegalArgumentException::class)
     fun setHorizonElevations(theHorizonElevations: IntArray) {
@@ -68,5 +90,6 @@ class GroundStationPosition @JvmOverloads constructor(
 
     private companion object {
         const val HORIZON_SECTORS = 36
+        const val FLATTENING_FACTOR = 3.35281066474748E-3
     }
 }

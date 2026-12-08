@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import uk.me.g4dpz.satellite.AbstractSatellite
 import uk.me.g4dpz.satellite.GroundStationPosition
 import uk.me.g4dpz.satellite.InvalidTleException
 import uk.me.g4dpz.satellite.PassPredictor
@@ -71,8 +72,14 @@ class OverviewCalculator(
 
     /** One satellite, on the calling thread. Public so the parallel results can be compared with sequential ones. */
     fun calculateOne(tle: TLE, latitude: Double, longitude: Double, start: Instant, hours: Int): OverviewItem = try {
-        val nowStation = GroundStationPosition(latitude, longitude, 0.0)
-        val position = SatelliteFactory.createSatellite(tle).getPosition(nowStation, Date.from(start))
+        val station = GroundStationPosition(latitude, longitude, 0.0)
+        val satellite = SatelliteFactory.createSatellite(tle)
+        val startMillis = start.toEpochMilli()
+        val position = if (satellite is AbstractSatellite) {
+            satellite.getObservation(station, startMillis)
+        } else {
+            satellite.getPosition(station, Date(startMillis))
+        }
         val now = if (position.elevation > 0.0) {
             AzEl(Math.toDegrees(position.azimuth), Math.toDegrees(position.elevation))
         } else {
@@ -83,9 +90,14 @@ class OverviewCalculator(
             if (now == null) OverviewItem.Skipped(tle.catnum)
             else OverviewItem.Result(tle.catnum, tle.name, now, losNow = null, passes = emptyList())
         } else {
-            val predictor = PassPredictor(tle, GroundStationPosition(latitude, longitude, 0.0))
+            // Reuse the already-initialised LEO satellite and station; deep-space keeps a fresh model for pass search.
+            val predictor = if (tle.isDeepspace) {
+                PassPredictor(tle, station)
+            } else {
+                PassPredictor.fromSatellite(tle, station, satellite)
+            }
             val end = start.plusSeconds(hours * 3600L)
-            val passes = predictor.getPasses(Date.from(start), hours, true)
+            val passes = predictor.getPasses(Date(startMillis), hours, true)
                 // the library always returns one pass that starts after the window, and "none" as maxEl 0
                 .filter { it.maxEl > 0.0 && it.startTime.toInstant().isBefore(end) && it.endTime.toInstant().isAfter(start) }
                 .map { PassSummary.from(it, tle.catnum, tle.name) }

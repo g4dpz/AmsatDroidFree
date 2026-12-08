@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.ui
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -173,5 +175,30 @@ class OverviewViewModelTest {
         assertEquals(6, vm.state.value.hours)
         assertEquals(30, vm.state.value.minElevation)
         assertTrue(completed.single().contains("6 h"))
+    }
+
+    @Test
+    fun `upNow refreshes across ticks and handles TLE updates`() {
+        var currentNow = now
+        val vm = OverviewViewModel(
+            tles, settings, OverviewCalculator(dispatcher), { currentNow }, dispatcher, log = { completed += it },
+        )
+        val collectorScope = CoroutineScope(dispatcher)
+        val collected = mutableListOf<List<uk.me.g4dpz.HamSatDroid.domain.UpNowRow>>()
+        val job = collectorScope.launch { vm.upNow.collect { collected += it } }
+        try {
+            assertTrue("initial emission received", collected.isNotEmpty())
+            currentNow += OverviewViewModel.UP_NOW_REFRESH_MILLIS
+            dispatcher.scheduler.advanceTimeBy(OverviewViewModel.UP_NOW_REFRESH_MILLIS + 1)
+            dispatcher.scheduler.runCurrent()
+            // Replace TLEs and advance again so cached index & LEO satellite map refresh cleanly
+            tles.value = all.take(15)
+            currentNow += OverviewViewModel.UP_NOW_REFRESH_MILLIS
+            dispatcher.scheduler.advanceTimeBy(OverviewViewModel.UP_NOW_REFRESH_MILLIS + 1)
+            dispatcher.scheduler.runCurrent()
+            assertFalse(vm.state.value.calculating)
+        } finally {
+            job.cancel()
+        }
     }
 }

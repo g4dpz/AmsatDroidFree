@@ -4,7 +4,11 @@ package uk.me.g4dpz.HamSatDroid.alert
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import uk.me.g4dpz.HamSatDroid.HamSatDroidApp
 import uk.me.g4dpz.HamSatDroid.R
 import java.io.IOException
@@ -16,8 +20,9 @@ import kotlin.math.roundToInt
  * spoken alerts are on, speaks the announcement. The real time is checked so a late alarm (Doze, or after a reboot)
  * shows the stage the pass is actually in.
  *
- * `goAsync` keeps the receiver alive while text-to-speech speaks; `finish()` is called when it is done or has timed
- * out, so the app needs no foreground service.
+ * `goAsync` keeps the receiver alive while store/alarm updates run under [HamSatDroidApp.alertMutex] off the main
+ * thread and while text-to-speech speaks; `finish()` is called when all work is done or TTS times out, so the app
+ * needs no foreground service.
  */
 class PassAlertReceiver : BroadcastReceiver() {
 
@@ -25,12 +30,38 @@ class PassAlertReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(EXTRA_ID, 0)
         val firedStage = intent.getStringExtra(EXTRA_STAGE)?.let { name -> AlertStage.entries.firstOrNull { it.name == name } }
         val app = context.applicationContext as HamSatDroidApp
-        val alert = app.passAlertStore.all().firstOrNull { it.id == id } ?: return
+        val pending: PendingResult? = goAsync()
+        if (pending == null) {
+            // Direct invocation in a Robolectric test without a PendingResult: run under the same alertMutex.
+            val speechText = runBlocking { app.alertMutex.withLock { handleAlert(app, id, firedStage) } }
+            if (speechText != null) SpokenAnnouncer.speak(app, speechText) {}
+            return
+        }
+        var speechText: String? = null
+        app.launchAlertWork(
+            onUnlocked = {
+                val textToSpeak = speechText
+                if (textToSpeak != null) {
+                    Handler(Looper.getMainLooper()).post {
+                        SpokenAnnouncer.speak(app, textToSpeak) { pending.finish() }
+                    }
+                } else {
+                    pending.finish()
+                }
+            },
+        ) {
+            speechText = handleAlert(app, id, firedStage)
+        }
+    }
+
+    /** Must run while holding [HamSatDroidApp.alertMutex]. Returns announcement text to speak, or null. */
+    private fun handleAlert(app: HamSatDroidApp, id: Int, firedStage: AlertStage?): String? {
+        val alert = app.passAlertStore.all().firstOrNull { it.id == id } ?: return null
 
         val now = System.currentTimeMillis()
         val decision = AlertDecision.decide(alert, app.settings.alertLeadMinutes.value, firedStage, now)
 
-        AlertNotifier(context).show(alert, decision.notificationStage)
+        AlertNotifier(app).show(alert, decision.notificationStage)
 
         if (decision.removeAlert) {
             // the pass has ended: drop it and stop its remaining alarms
@@ -40,13 +71,11 @@ class PassAlertReceiver : BroadcastReceiver() {
                 // The alert stays in the file until the next prune; its alarms are cancelled below regardless.
                 Log.w(TAG, "Could not remove the ended alert $id: ${e.message}")
             }
-            PassAlertScheduler(context, app.passAlertStore, app.settings).cancel(alert)
+            PassAlertScheduler(app, app.passAlertStore, app.settings).cancel(alert)
         }
 
-        if (!app.settings.spokenAlerts.value) return
-        val text = decision.announcement?.let { text(context, alert, it) } ?: return
-        val result = goAsync()
-        SpokenAnnouncer.speak(context, text) { result.finish() }
+        if (!app.settings.spokenAlerts.value) return null
+        return decision.announcement?.let { text(app, alert, it) }
     }
 
     private fun text(context: Context, alert: PassAlert, announcement: Announcement): String = when (announcement) {

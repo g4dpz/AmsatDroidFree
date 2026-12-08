@@ -18,7 +18,21 @@ import java.io.IOException
  */
 class PassAlertStore(private val files: FileStore) {
 
-    fun all(): List<PassAlert> = files.readTextOrNull(FILE)?.let(::decode) ?: emptyList()
+    private val lock = Any()
+    private var cachedAlerts: List<PassAlert>? = null
+    private var cachedLastModified: Long? = null
+
+    fun all(): List<PassAlert> = synchronized(lock) { readAllLocked() }
+
+    private fun readAllLocked(): List<PassAlert> {
+        val modified = files.lastModified(FILE)
+        val cached = cachedAlerts
+        if (cached != null && modified == cachedLastModified) return cached
+        val decoded = files.readTextOrNull(FILE)?.let(::decode) ?: emptyList()
+        cachedAlerts = decoded
+        cachedLastModified = modified
+        return decoded
+    }
 
     fun contains(id: Int): Boolean = all().any { it.id == id }
 
@@ -37,10 +51,10 @@ class PassAlertStore(private val files: FileStore) {
      *   the caller should cancel them
      */
     @Throws(IOException::class)
-    fun add(alert: PassAlert): List<PassAlert> {
-        val (replaced, kept) = all().partition { it.id == alert.id || it.isSamePass(alert) }
-        write(kept + alert)
-        return replaced.filterNot { it == alert }
+    fun add(alert: PassAlert): List<PassAlert> = synchronized(lock) {
+        val (replaced, kept) = readAllLocked().partition { it.id == alert.id || it.isSamePass(alert) }
+        writeLocked(kept + alert)
+        replaced.filterNot { it == alert }
     }
 
     @Throws(IOException::class)
@@ -48,23 +62,27 @@ class PassAlertStore(private val files: FileStore) {
 
     /** Removes every alert whose id is in [ids], in one write. */
     @Throws(IOException::class)
-    fun removeAll(ids: Set<Int>) {
-        val all = all()
+    fun removeAll(ids: Set<Int>) = synchronized(lock) {
+        val all = readAllLocked()
         val remaining = all.filterNot { it.id in ids }
-        if (remaining.size != all.size) write(remaining)
+        if (remaining.size != all.size) writeLocked(remaining)
     }
 
     /** Drops alerts whose pass has ended, and returns what was removed (so the caller can cancel their alarms). */
     @Throws(IOException::class)
-    fun pruneEnded(nowMillis: Long): List<PassAlert> {
-        val all = all()
+    fun pruneEnded(nowMillis: Long): List<PassAlert> = synchronized(lock) {
+        val all = readAllLocked()
         val (ended, keep) = all.partition { it.hasEnded(nowMillis) }
-        if (ended.isNotEmpty()) write(keep)
-        return ended
+        if (ended.isNotEmpty()) writeLocked(keep)
+        ended
     }
 
     @Throws(IOException::class)
-    private fun write(alerts: List<PassAlert>) = files.writeTextAtomic(FILE, encode(alerts))
+    private fun writeLocked(alerts: List<PassAlert>) {
+        files.writeTextAtomic(FILE, encode(alerts))
+        cachedAlerts = alerts
+        cachedLastModified = files.lastModified(FILE)
+    }
 
     internal fun encode(alerts: List<PassAlert>): String {
         val array = JSONArray()
