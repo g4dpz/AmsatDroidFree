@@ -7,6 +7,8 @@ import uk.me.g4dpz.HamSatDroid.data.AggregationConfig
 import uk.me.g4dpz.HamSatDroid.data.OrbitalProviderConfig
 import uk.me.g4dpz.HamSatDroid.data.ProviderCache
 import uk.me.g4dpz.HamSatDroid.data.ProviderStatus
+import java.net.URI
+import java.net.URISyntaxException
 import java.time.Instant
 import kotlin.math.abs
 
@@ -61,6 +63,49 @@ data class DiagnosticsSnapshot(
  */
 object OrbitalDiagnosticsReport {
 
+    private val URL_IN_TEXT = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val USERINFO_FALLBACK = Regex("""(https?://)[^/@\s]+@""", RegexOption.IGNORE_CASE)
+    private val QUERY_OR_FRAGMENT = Regex("""[?#].*$""")
+    private val AUTH_HEADER = Regex("""(Authorization\s*:\s*(?:Bearer|Basic)\s+)\S+""", RegexOption.IGNORE_CASE)
+    private const val TRAILING_PUNCT = ".,;:)]}"
+
+    /**
+     * Strips user-info credentials, query parameters, and fragments from a URL so shared diagnostics cannot leak
+     * tokens or passwords embedded in a configurable endpoint.
+     */
+    fun sanitizeEndpoint(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return trimmed
+        return try {
+            val uri = URI(trimmed)
+            if (uri.scheme != null && uri.host != null) {
+                URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null).toASCIIString()
+            } else {
+                sanitizeUrlFallback(trimmed)
+            }
+        } catch (e: URISyntaxException) {
+            sanitizeUrlFallback(trimmed)
+        }
+    }
+
+    private fun sanitizeUrlFallback(url: String): String =
+        url.replace(USERINFO_FALLBACK, "$1").replace(QUERY_OR_FRAGMENT, "")
+
+    /** Sanitizes URLs and Authorization header values that may appear inside provider error strings. */
+    fun sanitizeError(raw: String?): String? {
+        if (raw == null) return null
+        val urlsRedacted = URL_IN_TEXT.replace(raw) { match ->
+            var token = match.value
+            var suffix = ""
+            while (token.isNotEmpty() && token.last() in TRAILING_PUNCT) {
+                suffix = token.last() + suffix
+                token = token.dropLast(1)
+            }
+            sanitizeEndpoint(token) + suffix
+        }
+        return urlsRedacted.replace(AUTH_HEADER, "$1<redacted>")
+    }
+
     fun build(
         catalogue: AggregatedCatalogue?,
         providerCaches: Map<String, ProviderCache>,
@@ -69,14 +114,21 @@ object OrbitalDiagnosticsReport {
         nowMillis: Long,
     ): DiagnosticsSnapshot {
         val enabledSet = config.enabledProviderIds.toSet()
-        val selectedByProvider = catalogue?.stats?.selectedByProvider.orEmpty()
+        val liveStats = catalogue?.let {
+            CatalogueAggregator.computeStats(
+                satellites = it.satellites,
+                enabledProviderIds = it.enabledProviderIds,
+                nowMillis = nowMillis,
+            )
+        }
+        val selectedByProvider = liveStats?.selectedByProvider.orEmpty()
 
         val providers = providerConfigs.map { cfg ->
             val cache = providerCaches[cfg.id]
             ProviderDiagnostic(
                 providerId = cfg.id,
                 displayName = cfg.displayName,
-                endpoint = cache?.endpoint ?: cfg.endpoint,
+                endpoint = sanitizeEndpoint(cache?.endpoint ?: cfg.endpoint),
                 enabled = cfg.id in enabledSet,
                 lastAttemptMillis = cache?.lastAttemptMillis,
                 lastSuccessMillis = cache?.fetchedAtMillis,
@@ -84,7 +136,7 @@ object OrbitalDiagnosticsReport {
                 rejectedCount = cache?.rejectedCount ?: 0,
                 selectedCount = selectedByProvider[cfg.id] ?: 0,
                 status = cache?.lastStatus ?: ProviderStatus.NEVER,
-                lastError = cache?.lastError,
+                lastError = sanitizeError(cache?.lastError),
             )
         }
 
@@ -116,7 +168,7 @@ object OrbitalDiagnosticsReport {
             strategy = config.strategy,
             enabledProviderIds = config.enabledProviderIds,
             providers = providers,
-            catalogueStats = catalogue?.stats,
+            catalogueStats = liveStats,
             satellites = satellites,
         )
     }

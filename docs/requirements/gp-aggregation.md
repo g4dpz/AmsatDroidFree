@@ -411,14 +411,14 @@ Newly enabled providers without a cache shall be downloaded.
 
 Extend the existing settings interface to permit multiple enabled providers.
 
-Example:
+Initial built-in providers (confirmed product scope):
 
 **Orbital element sources**
 
+- [x] OscarWatch
 - [x] AMSAT.org JSON GP
-- [x] OscarWatch JSON GP
-- [ ] Existing legacy TLE provider
-- [ ] Custom source, if supported
+
+Legacy non-amateur CelesTrak groups (`WEATHER`, `CUBESAT`, `RESOURCES`, `NEW`) are intentionally retired from the UI in favour of the two amateur radio providers; additional providers can still be registered later via the `OrbitalDataProvider` abstraction without changing the aggregation engine.
 
 At least one provider shall remain enabled.
 
@@ -612,9 +612,9 @@ Existing installations shall not require users to reselect their satellites.
 
 Database migrations shall be non-destructive and covered by automated tests.
 
-Retain the current provider configuration for existing installations until the user explicitly changes it or an approved migration policy is implemented.
+Existing installations migrate non-destructively to the two amateur providers (OscarWatch + AMSAT.org JSON GP enabled by default), preserving previously cached orbital data on disk until the first aggregated refresh succeeds. Legacy single-source CelesTrak groups are intentionally retired from the UI.
 
-For new installations, consider enabling both AMSAT and OscarWatch by default.
+For new installations, both OscarWatch and AMSAT.org JSON GP are enabled by default.
 
 ## 17. Non-functional requirements
 

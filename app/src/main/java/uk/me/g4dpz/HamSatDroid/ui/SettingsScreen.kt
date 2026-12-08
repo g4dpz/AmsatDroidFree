@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.me.g4dpz.HamSatDroid.R
@@ -133,21 +135,28 @@ fun SettingsScreen(
                 val checked = providerId in enabledProviders
                 val label = providerLabelRes(providerId)?.let { stringResource(it) } ?: providerId
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = checked,
+                            role = Role.Checkbox,
+                            onValueChange = { nowChecked ->
+                                if (nowChecked) {
+                                    settings.enabledProviders.value = (enabledProviders + providerId).distinct()
+                                } else if (enabledProviders.size > 1) {
+                                    settings.enabledProviders.value = enabledProviders - providerId
+                                } else {
+                                    message = minSourcesMessage
+                                }
+                            },
+                        )
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Checkbox(
                         checked = checked,
-                        onCheckedChange = { nowChecked ->
-                            if (nowChecked) {
-                                settings.enabledProviders.value = (enabledProviders + providerId).distinct()
-                            } else if (enabledProviders.size > 1) {
-                                settings.enabledProviders.value = enabledProviders - providerId
-                            } else {
-                                message = minSourcesMessage
-                            }
-                        },
+                        onCheckedChange = null,
                     )
                     Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 }

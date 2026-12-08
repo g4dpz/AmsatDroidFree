@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.me.g4dpz.HamSatDroid.data.KepsAutoParser
+import uk.me.g4dpz.satellite.OrbitalElements
 import java.time.Instant
 
 class OrbitalElementValidatorTest {
@@ -60,6 +61,40 @@ class OrbitalElementValidatorTest {
         for (bad in invalidVariants) {
             val outcome = OrbitalElementValidator.validate(bad, nowMillis)
             assertTrue("Expected Rejected for $bad, got $outcome", outcome is ValidationOutcome.Rejected)
+            assertEquals(false, (outcome as ValidationOutcome.Rejected).isDeorbited)
         }
+    }
+
+    @Test
+    fun rejectsCircularZeroEccentricityLeoThatProducesNonFinitePropagation() {
+        val iss = KepsAutoParser.parse(resource("amsat_gp_sample.json")).elements.first { it.catnum == 25544 }
+        val circularLeo = iss.copy(eccentricity = 0.0, bstar = 1e-4)
+        val outcome = OrbitalElementValidator.validate(circularLeo, nowMillis)
+        assertTrue("Expected Rejected for circular zero-eccentricity LEO, got $outcome", outcome is ValidationOutcome.Rejected)
+        val rejected = outcome as ValidationOutcome.Rejected
+        assertEquals(false, rejected.isDeorbited)
+        assertTrue(rejected.reason.contains("non-finite", ignoreCase = true))
+    }
+
+    @Test
+    fun marksDeorbitedRejectionWithIsDeorbitedFlag() {
+        val decayed = OrbitalElements(
+            name = "MO-122",
+            catnum = 60209,
+            epochYear = 2026,
+            epochDay = 333.79069534,
+            meanMotion = 16.35897791,
+            eccentricity = 0.0003805,
+            inclination = 97.1701,
+            raan = 198.4556,
+            argPerigee = 258.7257,
+            meanAnomaly = 101.3614,
+            bstar = 0.0082675,
+            meanMotionDot = 0.06420761,
+            meanMotionDdot = 0.0000023963,
+        )
+        val outcome = OrbitalElementValidator.validate(decayed, nowMillis)
+        assertTrue(outcome is ValidationOutcome.Rejected)
+        assertEquals(true, (outcome as ValidationOutcome.Rejected).isDeorbited)
     }
 }

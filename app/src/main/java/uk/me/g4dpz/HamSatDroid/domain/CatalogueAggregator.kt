@@ -140,27 +140,10 @@ object CatalogueAggregator {
         val graceMillis = WITHDRAWAL_GRACE_DAYS * MILLIS_PER_DAY
 
         val results = ArrayList<AggregatedSatellite>(byCatnum.size + previousByCatnum.size)
-        val selectedByProvider = LinkedHashMap<String, Int>().apply {
-            for (id in enabledIds) put(id, 0)
-        }
-        val uniqueByProvider = LinkedHashMap<String, Int>().apply {
-            for (id in enabledIds) put(id, 0)
-        }
-        var commonToAll = 0
-        var staleCount = 0
-        var discrepancyCount = 0
-        var withdrawnCount = 0
 
         // Step 2: Select winning element set per catnum present in enabled provider caches.
         for (catnum in byCatnum.keys.sorted()) {
             val candidates = byCatnum[catnum]!! // ordered by provider priority
-            if (enabledIds.size > 1 && candidates.size == enabledIds.size) {
-                commonToAll++
-            }
-            if (candidates.size == 1) {
-                val onlyProvider = candidates.keys.first()
-                uniqueByProvider[onlyProvider] = (uniqueByProvider[onlyProvider] ?: 0) + 1
-            }
 
             val providerNames = LinkedHashMap<String, String>(candidates.size)
             val providerEpochs = LinkedHashMap<String, Long>(candidates.size)
@@ -170,7 +153,6 @@ object CatalogueAggregator {
             }
 
             val hasDiscrepancy = detectSameEpochDiscrepancy(candidates, providerEpochs)
-            if (hasDiscrepancy) discrepancyCount++
 
             val (pickedProvider, pickedElement, initialReason) = selectCandidate(
                 candidates = candidates,
@@ -220,9 +202,6 @@ object CatalogueAggregator {
                 winningElements.copy(name = preferredName)
             }
 
-            selectedByProvider[winningProviderId] = (selectedByProvider[winningProviderId] ?: 0) + 1
-            if (ElementAge.staleDays(winningEpoch, nowMillis) != null) staleCount++
-
             results.add(
                 AggregatedSatellite(
                     elements = finalElements,
@@ -258,10 +237,6 @@ object CatalogueAggregator {
                     continue
                 }
 
-                if (withdrawnSince != null) withdrawnCount++
-                if (ElementAge.staleDays(prev.epochMillis, nowMillis) != null) staleCount++
-                selectedByProvider[prev.selectedProviderId] = (selectedByProvider[prev.selectedProviderId] ?: 0) + 1
-
                 results.add(
                     prev.copy(
                         selectionReason = if (withdrawnSince != null) SelectionReason.WITHDRAWAL_GRACE else prev.selectionReason,
@@ -273,14 +248,10 @@ object CatalogueAggregator {
 
         results.sortBy { it.elements.catnum }
 
-        val stats = CatalogueStats(
-            totalUnique = results.size,
-            commonToAllEnabled = commonToAll,
-            uniqueByProvider = uniqueByProvider,
-            selectedByProvider = selectedByProvider,
-            staleCount = staleCount,
-            discrepancyCount = discrepancyCount,
-            withdrawnCount = withdrawnCount,
+        val stats = computeStats(
+            satellites = results,
+            enabledProviderIds = enabledIds,
+            nowMillis = nowMillis,
         )
 
         return AggregatedCatalogue(
@@ -289,6 +260,64 @@ object CatalogueAggregator {
             enabledProviderIds = enabledIds,
             satellites = results,
             stats = stats,
+        )
+    }
+
+    /**
+     * Recomputes [CatalogueStats] from [satellites] at [nowMillis] using the same membership and staleness rules as
+     * [aggregate]. Used both during aggregation and after post-load decay filtering or offline diagnostics inspection.
+     */
+    fun computeStats(
+        satellites: List<AggregatedSatellite>,
+        enabledProviderIds: List<String>,
+        nowMillis: Long,
+    ): CatalogueStats {
+        val enabledSet = enabledProviderIds.toSet()
+        val selectedByProvider = LinkedHashMap<String, Int>().apply {
+            for (id in enabledProviderIds) put(id, 0)
+        }
+        val uniqueByProvider = LinkedHashMap<String, Int>().apply {
+            for (id in enabledProviderIds) put(id, 0)
+        }
+        var commonToAll = 0
+        var staleCount = 0
+        var discrepancyCount = 0
+        var withdrawnCount = 0
+
+        for (sat in satellites) {
+            selectedByProvider[sat.selectedProviderId] = (selectedByProvider[sat.selectedProviderId] ?: 0) + 1
+            if (ElementAge.staleDays(sat.epochMillis, nowMillis) != null) staleCount++
+            if (sat.withdrawnSinceMillis != null) {
+                withdrawnCount++
+                continue
+            }
+            var presentCount = 0
+            var onlyProvider: String? = null
+            for (pid in sat.providerEpochs.keys) {
+                if (pid in enabledSet) {
+                    presentCount++
+                    onlyProvider = pid
+                }
+            }
+            if (enabledProviderIds.size > 1 && presentCount == enabledProviderIds.size) {
+                commonToAll++
+            }
+            if (presentCount == 1 && onlyProvider != null) {
+                uniqueByProvider[onlyProvider] = (uniqueByProvider[onlyProvider] ?: 0) + 1
+            }
+            if (sat.hasParameterDiscrepancy) {
+                discrepancyCount++
+            }
+        }
+
+        return CatalogueStats(
+            totalUnique = satellites.size,
+            commonToAllEnabled = commonToAll,
+            uniqueByProvider = uniqueByProvider,
+            selectedByProvider = selectedByProvider,
+            staleCount = staleCount,
+            discrepancyCount = discrepancyCount,
+            withdrawnCount = withdrawnCount,
         )
     }
 

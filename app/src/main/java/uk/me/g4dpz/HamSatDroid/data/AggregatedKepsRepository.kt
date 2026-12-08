@@ -7,6 +7,8 @@ import uk.me.g4dpz.HamSatDroid.domain.CatalogueAggregator
 import uk.me.g4dpz.HamSatDroid.domain.ElementAge
 import uk.me.g4dpz.HamSatDroid.domain.OrbitalDecay
 import uk.me.g4dpz.HamSatDroid.domain.ProviderSnapshot
+import uk.me.g4dpz.HamSatDroid.domain.RejectedRecord
+import uk.me.g4dpz.satellite.OrbitalElements
 import uk.me.g4dpz.satellite.TLE
 import java.io.IOException
 import java.util.concurrent.Callable
@@ -27,6 +29,8 @@ data class ProviderRefreshSummary(
     val validCount: Int,
     val rejectedCount: Int,
     val error: String? = null,
+    /** True when the failure was a permanent refusal (HTTP 3xx/4xx, malformed/empty body, oversized) that must not be retried automatically. */
+    val isPermanentFailure: Boolean = false,
 )
 
 /** Outcome of refreshing all enabled providers and publishing the aggregated catalogue. */
@@ -38,10 +42,15 @@ sealed interface MultiProviderRefreshResult {
         val anyProviderFailed: Boolean,
     ) : MultiProviderRefreshResult
 
-    /** All enabled providers failed; any previously persisted aggregate catalogue and provider caches were preserved. */
+    /**
+     * All enabled providers failed, or publishing the updated aggregate catalogue to storage failed; any previously
+     * persisted aggregate catalogue was preserved intact.
+     */
     data class AllFailed(
         val providerResults: List<ProviderRefreshSummary>,
         val retainedCatalogue: AggregatedCatalogue?,
+        /** Non-null when providers succeeded but persisting the aggregate catalogue to disk failed transiently. */
+        val persistenceError: String? = null,
     ) : MultiProviderRefreshResult
 }
 
@@ -80,7 +89,11 @@ class AggregatedKepsRepository(
         } else {
             stored.copy(
                 satellites = active,
-                stats = stored.stats.copy(totalUnique = active.size),
+                stats = CatalogueAggregator.computeStats(
+                    satellites = active,
+                    enabledProviderIds = stored.enabledProviderIds,
+                    nowMillis = now,
+                ),
             )
         }
     }
@@ -118,13 +131,17 @@ class AggregatedKepsRepository(
     /**
      * Re-aggregates from existing per-provider caches without downloading (FR-036).
      * Called when the user enables/disables providers, changes priority order, or switches aggregation strategy.
+     *
+     * When no enabled provider currently holds usable cached elements, the obsolete persisted aggregate is removed so
+     * disabled-provider satellites cannot remain displayed indefinitely.
      */
     fun reaggregate(allowEpochRegression: Boolean = true): AggregatedCatalogue? = synchronized(REFRESH_LOCK) {
         val cfg = config()
         val now = clock()
         val snapshots = buildSnapshotsFromCaches(cfg.enabledProviderIds, refreshedIds = emptySet())
         if (snapshots.all { it.elements.isEmpty() }) {
-            return@synchronized loadCatalogue()
+            files.delete(AggregatedKepsStore.AGGREGATE_FILE)
+            return@synchronized null
         }
         val previous = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE)
             ?.let(AggregatedKepsStore::decodeAggregate)
@@ -139,18 +156,25 @@ class AggregatedKepsRepository(
             preferredNameLookup = preferredNameLookup,
         )
         if (aggregated.satellites.isNotEmpty()) {
-            writeAggregateBestEffort(aggregated)
-            aggregated
+            val writeError = writeAggregate(aggregated)
+            if (writeError == null) aggregated else previous
         } else {
-            previous
+            files.delete(AggregatedKepsStore.AGGREGATE_FILE)
+            null
         }
     }
 
     /**
      * Concurrently refreshes all enabled providers, updates each provider's independent cache atomically, and publishes
      * a new aggregated catalogue (FR-019..FR-031, FR-035).
+     *
+     * @param respectPermanentBackoff when true (used by background worker retries), skips network requests for
+     *   providers that received a permanent refusal on the same endpoint within [KepsSource.MIN_DOWNLOAD_INTERVAL_MILLIS]
      */
-    fun refresh(allowEpochRegression: Boolean = false): MultiProviderRefreshResult = synchronized(REFRESH_LOCK) {
+    fun refresh(
+        allowEpochRegression: Boolean = false,
+        respectPermanentBackoff: Boolean = false,
+    ): MultiProviderRefreshResult = synchronized(REFRESH_LOCK) {
         val now = clock()
         val cfg = config()
         val allProviders = providers().associateBy { it.config.id }
@@ -163,8 +187,31 @@ class AggregatedKepsRepository(
             p.config.id to loadProviderCache(p.config.id)
         }
 
-        // Concurrent retrieval of enabled providers (FR-019)
-        val fetchResults: Map<String, ProviderFetchResult> = fetchConcurrently(enabledProviders, existingCaches, now)
+        val skippedByPermanentBackoff = HashSet<String>()
+        val providersToFetch = ArrayList<OrbitalDataProvider>(enabledProviders.size)
+        for (provider in enabledProviders) {
+            val id = provider.config.id
+            val cache = existingCaches[id]
+            val permanentAt = cache?.permanentFailureAtMillis
+            val samePermanentEndpoint = cache?.permanentFailureEndpoint == provider.config.endpoint
+            if (respectPermanentBackoff &&
+                permanentAt != null &&
+                samePermanentEndpoint &&
+                now >= permanentAt &&
+                now - permanentAt < KepsSource.MIN_DOWNLOAD_INTERVAL_MILLIS
+            ) {
+                skippedByPermanentBackoff.add(id)
+            } else {
+                providersToFetch.add(provider)
+            }
+        }
+
+        // Concurrent retrieval of eligible enabled providers (FR-019)
+        val fetchResults: Map<String, ProviderFetchResult> = if (providersToFetch.isEmpty()) {
+            emptyMap()
+        } else {
+            fetchConcurrently(providersToFetch, existingCaches, now)
+        }
 
         val summaries = ArrayList<ProviderRefreshSummary>(enabledProviders.size)
         val refreshedOkIds = HashSet<String>()
@@ -175,16 +222,38 @@ class AggregatedKepsRepository(
         for (provider in enabledProviders) {
             val id = provider.config.id
             val previousCache = existingCaches[id]
+            if (id in skippedByPermanentBackoff) {
+                anyFailed = true
+                val retained = previousCache ?: ProviderCache(id, provider.config.endpoint)
+                updatedCaches[id] = retained
+                summaries.add(
+                    ProviderRefreshSummary(
+                        providerId = id,
+                        status = ProviderStatus.FAILED,
+                        validCount = retained.elements.size,
+                        rejectedCount = retained.rejectedCount,
+                        error = retained.lastError ?: "Permanent failure backoff active",
+                        isPermanentFailure = true,
+                    )
+                )
+                continue
+            }
             val result = fetchResults[id]!!
             when (result) {
                 is ProviderFetchResult.Updated -> {
                     anySucceeded = true
                     refreshedOkIds.add(id)
+                    val mergedElements = mergeRetainingMalformed(
+                        fresh = result.elements,
+                        rejected = result.rejected,
+                        previous = previousCache?.elements.orEmpty(),
+                        nowMillis = now,
+                    )
                     val cache = ProviderCache(
                         providerId = id,
                         endpoint = provider.config.endpoint,
                         detectedFormat = result.detectedFormat,
-                        elements = result.elements,
+                        elements = mergedElements,
                         rejectedCount = result.rejected.size,
                         fetchedAtMillis = result.fetchedAtMillis,
                         validatedAtMillis = result.validatedAtMillis,
@@ -193,6 +262,8 @@ class AggregatedKepsRepository(
                         lastModified = result.lastModified,
                         lastStatus = ProviderStatus.OK,
                         lastError = null,
+                        permanentFailureAtMillis = null,
+                        permanentFailureEndpoint = null,
                     )
                     writeProviderCacheBestEffort(cache)
                     updatedCaches[id] = cache
@@ -200,7 +271,7 @@ class AggregatedKepsRepository(
                         ProviderRefreshSummary(
                             providerId = id,
                             status = ProviderStatus.OK,
-                            validCount = result.elements.size,
+                            validCount = mergedElements.size,
                             rejectedCount = result.rejected.size,
                         )
                     )
@@ -217,6 +288,8 @@ class AggregatedKepsRepository(
                             lastModified = result.lastModified ?: previousCache.lastModified,
                             lastStatus = ProviderStatus.NOT_MODIFIED,
                             lastError = null,
+                            permanentFailureAtMillis = null,
+                            permanentFailureEndpoint = null,
                         )
                         writeProviderCacheBestEffort(cache)
                         updatedCaches[id] = cache
@@ -229,12 +302,15 @@ class AggregatedKepsRepository(
                             )
                         )
                     } else {
-                        // Server sent 304 despite having no local cache; treat as a failure without losing anything.
+                        // Server sent 304 despite having no local cache; treat as a permanent failure without losing anything.
                         anyFailed = true
                         val cache = (previousCache ?: ProviderCache(id, provider.config.endpoint)).copy(
+                            endpoint = provider.config.endpoint,
                             lastAttemptMillis = now,
                             lastStatus = ProviderStatus.FAILED,
                             lastError = "HTTP 304 Not Modified without a cached copy",
+                            permanentFailureAtMillis = now,
+                            permanentFailureEndpoint = provider.config.endpoint,
                         )
                         writeProviderCacheBestEffort(cache)
                         updatedCaches[id] = cache
@@ -245,6 +321,7 @@ class AggregatedKepsRepository(
                                 validCount = 0,
                                 rejectedCount = 0,
                                 error = cache.lastError,
+                                isPermanentFailure = true,
                             )
                         )
                     }
@@ -252,17 +329,23 @@ class AggregatedKepsRepository(
 
                 is ProviderFetchResult.Failed -> {
                     anyFailed = true
+                    val isPermanent = result.outcome is DownloadOutcome.Permanent
                     val reason = when (val o = result.outcome) {
                         is DownloadOutcome.Transient -> o.reason
                         is DownloadOutcome.Permanent -> o.reason
                         DownloadOutcome.Success, DownloadOutcome.NotModified -> "Unknown error"
                     }
-                    // Retain last-known-good elements and HTTP validators on failure (FR-006, FR-026, FR-030).
+                    // Retain last-known-good elements, HTTP validators, and the endpoint they came from (FR-006, FR-026, FR-030)
+                    // so changing the endpoint URL and failing never sends old validators to the new endpoint.
+                    val hasCachedElements = previousCache != null && previousCache.elements.isNotEmpty()
+                    val preservedEndpoint = if (hasCachedElements) previousCache.endpoint else provider.config.endpoint
                     val retained = (previousCache ?: ProviderCache(id, provider.config.endpoint)).copy(
-                        endpoint = provider.config.endpoint,
+                        endpoint = preservedEndpoint,
                         lastAttemptMillis = now,
                         lastStatus = ProviderStatus.FAILED,
                         lastError = reason,
+                        permanentFailureAtMillis = if (isPermanent) now else previousCache?.permanentFailureAtMillis,
+                        permanentFailureEndpoint = if (isPermanent) provider.config.endpoint else previousCache?.permanentFailureEndpoint,
                     )
                     writeProviderCacheBestEffort(retained)
                     updatedCaches[id] = retained
@@ -273,6 +356,7 @@ class AggregatedKepsRepository(
                             validCount = retained.elements.size,
                             rejectedCount = retained.rejectedCount,
                             error = reason,
+                            isPermanentFailure = isPermanent,
                         )
                     )
                 }
@@ -319,12 +403,55 @@ class AggregatedKepsRepository(
             )
         }
 
-        writeAggregateBestEffort(aggregated)
+        val writeError = writeAggregate(aggregated)
+        if (writeError != null) {
+            return@synchronized MultiProviderRefreshResult.AllFailed(
+                providerResults = summaries,
+                retainedCatalogue = previousAggregate,
+                persistenceError = "Could not save orbital data: ${writeError.message ?: writeError.javaClass.simpleName}",
+            )
+        }
+
         MultiProviderRefreshResult.Completed(
             catalogue = aggregated,
             providerResults = summaries,
             anyProviderFailed = anyFailed,
         )
+    }
+
+    /**
+     * Merges a provider's freshly validated elements with last-known-good cached elements for any identifiable satellite
+     * whose replacement record in this bulletin was malformed (FR-006, FR-014). Explicitly deorbited records and
+     * genuinely absent satellites are not retained here (absences are handled by the aggregator's withdrawal grace).
+     */
+    private fun mergeRetainingMalformed(
+        fresh: List<OrbitalElements>,
+        rejected: List<RejectedRecord>,
+        previous: List<OrbitalElements>,
+        nowMillis: Long,
+    ): List<OrbitalElements> {
+        if (rejected.isEmpty() || previous.isEmpty()) return fresh
+        val malformedCatnums = HashSet<Int>()
+        for (rec in rejected) {
+            if (!rec.isDeorbited && rec.catnum != null) malformedCatnums.add(rec.catnum)
+        }
+        if (malformedCatnums.isEmpty()) return fresh
+
+        val presentCatnums = HashSet<Int>(fresh.size * 2)
+        for (el in fresh) presentCatnums.add(el.catnum)
+
+        val merged = ArrayList<OrbitalElements>(fresh.size + malformedCatnums.size)
+        merged.addAll(fresh)
+        for (prev in previous) {
+            if (prev.catnum in malformedCatnums &&
+                prev.catnum !in presentCatnums &&
+                !OrbitalDecay.isObviouslyDeorbited(prev, nowMillis)
+            ) {
+                merged.add(prev)
+                presentCatnums.add(prev.catnum)
+            }
+        }
+        return merged
     }
 
     private fun fetchConcurrently(
@@ -405,15 +532,15 @@ class AggregatedKepsRepository(
         }
     }
 
-    private fun writeAggregateBestEffort(catalogue: AggregatedCatalogue) {
-        try {
-            files.writeTextAtomic(
-                AggregatedKepsStore.AGGREGATE_FILE,
-                AggregatedKepsStore.encodeAggregate(catalogue),
-            )
-        } catch (e: IOException) {
-            // Leave previous persisted aggregate intact on disk.
-        }
+    private fun writeAggregate(catalogue: AggregatedCatalogue): IOException? = try {
+        files.writeTextAtomic(
+            AggregatedKepsStore.AGGREGATE_FILE,
+            AggregatedKepsStore.encodeAggregate(catalogue),
+        )
+        null
+    } catch (e: IOException) {
+        // Leave previous persisted aggregate intact on disk and let the caller report the failure.
+        e
     }
 
     companion object {

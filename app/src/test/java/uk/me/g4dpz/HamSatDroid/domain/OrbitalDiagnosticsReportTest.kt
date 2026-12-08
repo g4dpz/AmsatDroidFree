@@ -153,4 +153,67 @@ class OrbitalDiagnosticsReportTest {
             assertFalse("JSON must not contain '$forbidden'", jsonText.contains(forbidden, ignoreCase = true))
         }
     }
+
+    @Test
+    fun redactsCredentialsAndQueryTokensFromEndpointsAndErrorsInBothExports() {
+        val secretEndpoint = "https://alice:supersecret@mirror.example.org:8443/gp/daily.json?api_key=tok12345#frag"
+        val errorWithUrl = "HTTP 403 for $secretEndpoint (Authorization: Bearer eyJhbGciOiJIUzI1NiJ9)"
+        val caches = mapOf(
+            ProviderIds.AMSAT_GP to ProviderCache(
+                providerId = ProviderIds.AMSAT_GP,
+                endpoint = secretEndpoint,
+                lastAttemptMillis = nowMillis,
+                lastStatus = ProviderStatus.FAILED,
+                lastError = errorWithUrl,
+            ),
+        )
+        val snapshot = OrbitalDiagnosticsReport.build(
+            catalogue = null,
+            providerCaches = caches,
+            providerConfigs = DefaultProviders.defaults(amsatEndpoint = secretEndpoint),
+            config = AggregationConfig(listOf(ProviderIds.AMSAT_GP), listOf(ProviderIds.AMSAT_GP)),
+            nowMillis = nowMillis,
+        )
+
+        val amsat = snapshot.providers.first { it.providerId == ProviderIds.AMSAT_GP }
+        assertEquals("https://mirror.example.org:8443/gp/daily.json", amsat.endpoint)
+        val sanitizedError = amsat.lastError!!
+        assertTrue(sanitizedError.contains("https://mirror.example.org:8443/gp/daily.json"))
+        assertTrue(sanitizedError.contains("Authorization: Bearer <redacted>"))
+
+        val text = OrbitalDiagnosticsReport.formatPlainText(snapshot, "2.5.0")
+        val jsonText = OrbitalDiagnosticsReport.formatJson(snapshot, "2.5.0")
+        for (secret in listOf("alice", "supersecret", "api_key", "tok12345", "frag", "eyJhbGciOiJIUzI1NiJ9")) {
+            assertFalse("Plain text leaked '$secret'", text.contains(secret))
+            assertFalse("JSON leaked '$secret'", jsonText.contains(secret))
+        }
+    }
+
+    @Test
+    fun recomputesCatalogueStaleCountAtCurrentTimeWhenOffline() {
+        val amsatElements = KepsAutoParser.parse(resource("amsat_gp_sample.json")).elements
+            .filter { OrbitalElementValidator.validate(it, nowMillis) is ValidationOutcome.Valid }
+        val catalogue = CatalogueAggregator.aggregate(
+            snapshots = listOf(ProviderSnapshot(ProviderIds.AMSAT_GP, amsatElements)),
+            providerPriority = listOf(ProviderIds.AMSAT_GP),
+            strategy = AggregationStrategy.NEWEST_EPOCH,
+            nowMillis = nowMillis,
+        )
+        val staleAtAggregation = catalogue.stats.staleCount
+
+        // Eight days later offline without re-aggregating: every satellite in the sample is now > 7 days old.
+        val eightDaysLater = nowMillis + 8L * 86_400_000L
+        val snapshot = OrbitalDiagnosticsReport.build(
+            catalogue = catalogue,
+            providerCaches = emptyMap(),
+            providerConfigs = DefaultProviders.defaults(),
+            config = AggregationConfig(listOf(ProviderIds.AMSAT_GP), listOf(ProviderIds.AMSAT_GP)),
+            nowMillis = eightDaysLater,
+        )
+
+        val rowStaleCount = snapshot.satellites.count { it.isStale }
+        assertEquals(snapshot.satellites.size, rowStaleCount)
+        assertTrue(rowStaleCount > staleAtAggregation)
+        assertEquals(rowStaleCount, snapshot.catalogueStats!!.staleCount)
+    }
 }

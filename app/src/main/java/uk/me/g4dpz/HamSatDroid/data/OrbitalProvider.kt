@@ -141,6 +141,7 @@ class HttpOrbitalDataProvider(
                         catnum = el.catnum,
                         name = el.name,
                         reason = validation.reason,
+                        isDeorbited = validation.isDeorbited,
                     )
                 )
             }

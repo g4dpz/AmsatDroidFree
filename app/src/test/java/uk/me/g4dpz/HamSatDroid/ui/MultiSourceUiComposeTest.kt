@@ -70,20 +70,17 @@ class MultiSourceUiComposeTest {
         }
         compose.waitForIdle()
 
-        // Both OscarWatch and AMSAT.org JSON GP are shown
-        compose.onNodeWithText("OscarWatch (tle.oscarwatch.org)").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("AMSAT.org JSON GP").performScrollTo().assertIsDisplayed()
-
-        // First two toggleables in the Orbital Elements section are the two provider checkboxes
-        val checkboxes = compose.onAllNodes(isToggleable())
-        checkboxes[0].assertIsOn() // OscarWatch
-        checkboxes[1].assertIsOn() // AMSAT.org JSON GP
+        // Both OscarWatch and AMSAT.org JSON GP rows are merged toggleable controls with their provider names (TalkBack)
+        val oscarWatchCheckbox = compose.onNode(hasText("OscarWatch (tle.oscarwatch.org)") and isToggleable())
+        val amsatCheckbox = compose.onNode(hasText("AMSAT.org JSON GP") and isToggleable())
+        oscarWatchCheckbox.performScrollTo().assertIsDisplayed().assertIsOn()
+        amsatCheckbox.performScrollTo().assertIsDisplayed().assertIsOn()
 
         // Unchecking AMSAT succeeds
-        checkboxes[1].performScrollTo().performClick()
+        amsatCheckbox.performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(listOf(ProviderIds.OSCARWATCH), settings.enabledProviders.value)
-        checkboxes[1].assertIsOff()
+        amsatCheckbox.assertIsOff()
 
         // Switching strategy to PROVIDER_PRIORITY reveals priority controls
         settings.aggregationStrategy.value = AggregationStrategy.PROVIDER_PRIORITY
@@ -97,10 +94,10 @@ class MultiSourceUiComposeTest {
         assertTrue(openedDiagnostics)
 
         // Attempting to uncheck the last remaining provider (OscarWatch) is refused
-        checkboxes[0].performScrollTo().performClick()
+        oscarWatchCheckbox.performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(listOf(ProviderIds.OSCARWATCH), settings.enabledProviders.value)
-        checkboxes[0].assertIsOn()
+        oscarWatchCheckbox.assertIsOn()
     }
 
     @Test

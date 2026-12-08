@@ -24,7 +24,7 @@ class KepsRefreshWorker(context: Context, params: WorkerParameters) : Worker(con
             ?: SettingsRepository(SharedPreferencesStore(applicationContext))
         if (!settings.kepsUpdateInterval.value.isAutomatic) return Result.success()
 
-        val result = createAggregatedKepsRepository(applicationContext).refresh()
+        val result = createAggregatedKepsRepository(applicationContext).refresh(respectPermanentBackoff = true)
         val workerResult = when (result) {
             is MultiProviderRefreshResult.Completed -> {
                 Log.i(
@@ -35,7 +35,7 @@ class KepsRefreshWorker(context: Context, params: WorkerParameters) : Worker(con
                 Result.success()
             }
             is MultiProviderRefreshResult.AllFailed -> {
-                val shouldRetry = runAttemptCount + 1 < KepsDownloadPolicy.MAX_ATTEMPTS
+                val shouldRetry = shouldRetry(result, runAttemptCount)
                 Log.w(TAG, "All providers failed (run $runAttemptCount, retry=$shouldRetry): ${result.providerResults}")
                 if (shouldRetry) Result.retry() else Result.failure()
             }
@@ -58,7 +58,18 @@ class KepsRefreshWorker(context: Context, params: WorkerParameters) : Worker(con
         is TransponderSyncResult.Failed -> "failed: ${result.outcome}"
     }
 
-    private companion object {
-        const val TAG = "KepsRefreshWorker"
+    internal companion object {
+        private const val TAG = "KepsRefreshWorker"
+
+        /**
+         * Retries only when under [KepsDownloadPolicy.MAX_ATTEMPTS] AND at least one failure was transient (or local
+         * aggregate persistence failed transiently). Permanent refusals (HTTP 3xx/4xx, malformed/empty body) are never
+         * retried automatically.
+         */
+        fun shouldRetry(result: MultiProviderRefreshResult.AllFailed, runAttemptCount: Int): Boolean {
+            if (runAttemptCount + 1 >= KepsDownloadPolicy.MAX_ATTEMPTS) return false
+            if (result.persistenceError != null) return true
+            return result.providerResults.any { !it.isPermanentFailure }
+        }
     }
 }

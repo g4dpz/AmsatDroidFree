@@ -38,6 +38,10 @@ data class ProviderCache(
     val lastModified: String? = null,
     val lastStatus: ProviderStatus = ProviderStatus.NEVER,
     val lastError: String? = null,
+    /** Timestamp of the last permanent refusal (HTTP 4xx/malformed) for [permanentFailureEndpoint] (backoff guard). */
+    val permanentFailureAtMillis: Long? = null,
+    /** Endpoint URL that received the last permanent refusal (changing the URL clears the backoff). */
+    val permanentFailureEndpoint: String? = null,
 )
 
 /** Atomic JSON persistence for per-provider caches (`provider_cache_<id>.json`) and the aggregate catalogue (`keps_aggregate.json`). */
@@ -68,6 +72,8 @@ object AggregatedKepsStore {
             .put("lastModified", cache.lastModified ?: JSONObject.NULL)
             .put("lastStatus", cache.lastStatus.name)
             .put("lastError", cache.lastError ?: JSONObject.NULL)
+            .put("permanentFailureAtMillis", cache.permanentFailureAtMillis ?: JSONObject.NULL)
+            .put("permanentFailureEndpoint", cache.permanentFailureEndpoint ?: JSONObject.NULL)
             .put("elements", array)
             .toString()
     }
@@ -97,6 +103,8 @@ object AggregatedKepsStore {
             lastModified = root.optNullableString("lastModified"),
             lastStatus = status,
             lastError = root.optNullableString("lastError"),
+            permanentFailureAtMillis = root.optNullableLong("permanentFailureAtMillis"),
+            permanentFailureEndpoint = root.optNullableString("permanentFailureEndpoint"),
         )
     } catch (e: JSONException) {
         null

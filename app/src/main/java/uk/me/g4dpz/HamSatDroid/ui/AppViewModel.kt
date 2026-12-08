@@ -654,8 +654,9 @@ class AppViewModel(
                     )
                 }
                 is MultiProviderRefreshResult.AllFailed -> if (userRequested) {
-                    val reason = result.providerResults.mapNotNull { it.error }.distinct().joinToString("; ")
-                        .ifEmpty { "All orbital data providers failed" }
+                    val reason = result.persistenceError
+                        ?: result.providerResults.mapNotNull { it.error }.distinct().joinToString("; ")
+                            .ifEmpty { "All orbital data providers failed" }
                     _events.trySend(UiEvent.KepsFailed(reason))
                 }
             }
