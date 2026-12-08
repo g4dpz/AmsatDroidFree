@@ -302,6 +302,14 @@ class MapProjectionTest {
             slid.map { it.point },
         )
 
+        // Unaligned refresh (1 ms past a cached sample): retains the sample just before fromMillis so the leading
+        // segment behind the live marker is preserved without propagating backwards
+        val unalignedMs = startMs + 30_001L
+        val unaligned = MapProjection.slideGroundTrack(initial, sat, station, unalignedMs, minutes = 100)
+        assertEquals(startMs + 30_000L, unaligned.first().timeMillis)
+        assertTrue("leading cached sample reused by identity", unaligned[0] === initial[1])
+        assertTrue("tail extends through requested window", unaligned.last().timeMillis >= unalignedMs + 100 * 60_000L - 30_000L)
+
         // Advance well past the end of the previous track: falls back cleanly to a full calculation
         val farMs = startMs + 200 * 60_000L
         val far = MapProjection.slideGroundTrack(slid, sat, station, farMs, minutes = 100)

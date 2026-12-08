@@ -77,12 +77,25 @@ open class HamSatDroidApp : Application() {
         _transponderDatabase.value = createTransponderDatabaseRepository(this).load().database
     }
 
+    /**
+     * Runs [block] off the main thread while holding [alertMutex], surviving screen and receiver lifecycles.
+     * Optional [onUnlocked] runs immediately after releasing [alertMutex] (for work that shouldn't hold the lock,
+     * such as multi-second TTS or finishing a BroadcastReceiver PendingResult).
+     */
+    fun launchAlertWork(onUnlocked: () -> Unit = {}, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                alertMutex.withLock { block() }
+            } finally {
+                onUnlocked()
+            }
+        }
+    }
+
     /** Reschedules all pass alerts off the main thread (survives leaving the Settings screen). */
     fun rescheduleAlerts() {
-        scope.launch {
-            alertMutex.withLock {
-                PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll()
-            }
+        launchAlertWork {
+            PassAlertScheduler(this@HamSatDroidApp, passAlertStore, settings).rescheduleAll()
         }
     }
 }

@@ -40,9 +40,9 @@ object KepsJson {
     }
 
     /**
-     * Reads only `fetchedAtMillis` from a stored keps file (checking `schema == 1`), skipping the `elements` array
-     * entirely so a "too soon" check does not decode or validate hundreds of satellites. Returns null if the file is
-     * corrupt, uses another schema, or has a non-positive timestamp.
+     * Reads only `fetchedAtMillis` from a stored keps file (validating the complete JSON structure, `schema == 1`,
+     * a string `source`, and an `elements` array), without constructing or validating any [OrbitalElements] objects.
+     * Returns null if the file is truncated, corrupt, uses another schema, or has a non-positive timestamp.
      */
     fun decodeFetchedAtMillis(text: String): Long? {
         var i = skipWhitespace(text, 0)
@@ -50,10 +50,17 @@ object KepsJson {
         i++
         var schema: Int? = null
         var fetchedAt: Long? = null
+        var hasSource = false
+        var hasElements = false
+        var expectField = false
         while (i < text.length) {
             i = skipWhitespace(text, i)
             if (i >= text.length) return null
-            if (text[i] == '}') break
+            if (text[i] == '}') {
+                if (expectField) return null // trailing comma
+                i++
+                break
+            }
             if (text[i] != '"') return null
             val keyEnd = findStringEnd(text, i)
             if (keyEnd < 0) return null
@@ -65,90 +72,155 @@ object KepsJson {
 
             when (key) {
                 "schema" -> {
-                    val end = findPrimitiveEnd(text, i)
+                    val end = skipNumber(text, i)
+                    if (end < 0) return null
                     schema = text.substring(i, end).toIntOrNull() ?: return null
                     if (schema != SCHEMA) return null
                     i = end
                 }
                 "fetchedAtMillis" -> {
-                    val end = findPrimitiveEnd(text, i)
+                    val end = skipNumber(text, i)
+                    if (end < 0) return null
                     fetchedAt = text.substring(i, end).toLongOrNull() ?: return null
                     i = end
                 }
+                "source" -> {
+                    if (text[i] != '"') return null
+                    val end = findStringEnd(text, i)
+                    if (end < 0) return null
+                    hasSource = true
+                    i = end + 1
+                }
+                "elements" -> {
+                    if (text[i] != '[') return null
+                    i = skipArray(text, i, depth = 1)
+                    if (i < 0) return null
+                    hasElements = true
+                }
                 else -> {
-                    i = skipValue(text, i)
+                    i = skipValue(text, i, depth = 1)
                     if (i < 0) return null
                 }
             }
-            if (schema == SCHEMA && fetchedAt != null) return fetchedAt.takeIf { it > 0 }
             i = skipWhitespace(text, i)
             if (i >= text.length) return null
             when (text[i]) {
-                ',' -> i++
-                '}' -> break
+                ',' -> {
+                    i++
+                    expectField = true
+                }
+                '}' -> {
+                    i++
+                    expectField = false
+                    break
+                }
                 else -> return null
             }
         }
-        return if (schema == SCHEMA) fetchedAt?.takeIf { it > 0 } else null
+        // Must have reached the closing '}' with no trailing non-whitespace tokens.
+        if (expectField || skipWhitespace(text, i) != text.length) return null
+        return if (schema == SCHEMA && hasSource && hasElements) fetchedAt?.takeIf { it > 0 } else null
     }
+
+    private const val MAX_JSON_DEPTH = 32
 
     private fun skipWhitespace(s: String, start: Int): Int {
         var i = start
-        while (i < s.length && s[i] <= ' ') i++
+        while (i < s.length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++
         return i
     }
 
     private fun findStringEnd(s: String, quoteStart: Int): Int {
         var i = quoteStart + 1
         while (i < s.length) {
-            when (s[i]) {
-                '\\' -> i += 2
-                '"' -> return i
+            val c = s[i]
+            when {
+                c == '\\' -> {
+                    if (i + 1 >= s.length) return -1
+                    i += 2
+                }
+                c == '"' -> return i
+                c < ' ' -> return -1
                 else -> i++
             }
         }
         return -1
     }
 
-    private fun findPrimitiveEnd(s: String, start: Int): Int {
+    private fun skipNumber(s: String, start: Int): Int {
         var i = start
-        while (i < s.length) {
-            val c = s[i]
-            if (c == ',' || c == '}' || c == ']' || c <= ' ') break
+        if (i < s.length && s[i] == '-') i++
+        val digitsStart = i
+        while (i < s.length && s[i] in '0'..'9') i++
+        if (i == digitsStart) return -1
+        if (i < s.length && s[i] == '.') {
             i++
+            val fracStart = i
+            while (i < s.length && s[i] in '0'..'9') i++
+            if (i == fracStart) return -1
+        }
+        if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
+            i++
+            if (i < s.length && (s[i] == '+' || s[i] == '-')) i++
+            val expStart = i
+            while (i < s.length && s[i] in '0'..'9') i++
+            if (i == expStart) return -1
         }
         return i
     }
 
-    private fun skipValue(s: String, start: Int): Int {
-        if (start >= s.length) return -1
+    private fun skipValue(s: String, start: Int, depth: Int): Int {
+        if (start >= s.length || depth > MAX_JSON_DEPTH) return -1
         return when (s[start]) {
-            '"' -> {
-                val end = findStringEnd(s, start)
-                if (end < 0) -1 else end + 1
+            '"' -> findStringEnd(s, start).let { if (it < 0) -1 else it + 1 }
+            '{' -> skipObject(s, start, depth + 1)
+            '[' -> skipArray(s, start, depth + 1)
+            't' -> if (s.startsWith("true", start)) start + 4 else -1
+            'f' -> if (s.startsWith("false", start)) start + 5 else -1
+            'n' -> if (s.startsWith("null", start)) start + 4 else -1
+            else -> skipNumber(s, start)
+        }
+    }
+
+    private fun skipObject(s: String, start: Int, depth: Int): Int {
+        if (depth > MAX_JSON_DEPTH) return -1
+        var i = skipWhitespace(s, start + 1)
+        if (i >= s.length) return -1
+        if (s[i] == '}') return i + 1
+        while (true) {
+            if (i >= s.length || s[i] != '"') return -1
+            val keyEnd = findStringEnd(s, i)
+            if (keyEnd < 0) return -1
+            i = skipWhitespace(s, keyEnd + 1)
+            if (i >= s.length || s[i] != ':') return -1
+            i = skipWhitespace(s, i + 1)
+            i = skipValue(s, i, depth)
+            if (i < 0) return -1
+            i = skipWhitespace(s, i)
+            if (i >= s.length) return -1
+            when (s[i]) {
+                ',' -> i = skipWhitespace(s, i + 1)
+                '}' -> return i + 1
+                else -> return -1
             }
-            '{', '[' -> {
-                var depth = 0
-                var i = start
-                while (i < s.length) {
-                    when (s[i]) {
-                        '"' -> {
-                            val end = findStringEnd(s, i)
-                            if (end < 0) return -1
-                            i = end + 1
-                        }
-                        '{', '[' -> { depth++; i++ }
-                        '}', ']' -> {
-                            depth--
-                            i++
-                            if (depth == 0) return i
-                        }
-                        else -> i++
-                    }
-                }
-                -1
+        }
+    }
+
+    private fun skipArray(s: String, start: Int, depth: Int): Int {
+        if (depth > MAX_JSON_DEPTH) return -1
+        var i = skipWhitespace(s, start + 1)
+        if (i >= s.length) return -1
+        if (s[i] == ']') return i + 1
+        while (true) {
+            i = skipValue(s, i, depth)
+            if (i < 0) return -1
+            i = skipWhitespace(s, i)
+            if (i >= s.length) return -1
+            when (s[i]) {
+                ',' -> i = skipWhitespace(s, i + 1)
+                ']' -> return i + 1
+                else -> return -1
             }
-            else -> findPrimitiveEnd(s, start)
         }
     }
 

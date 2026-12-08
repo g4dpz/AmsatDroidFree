@@ -58,8 +58,13 @@ class AlertController internal constructor(
         private set
 
     init {
-        // Load stored alerts off the main thread rather than blocking initial composition on disk I/O.
-        scope.launch { alerts = withContext(ioDispatcher) { store.all() } }
+        // Load stored alerts off the main thread under alertMutex so we never read stale state while a departing
+        // controller's NonCancellable mutation is pending or overwrite a newer toggle refresh.
+        scope.launch {
+            app.alertMutex.withLock {
+                alerts = withContext(ioDispatcher) { store.all() }
+            }
+        }
     }
 
     /** A pass waiting for the notification permission answer; set an alert for it once granted. */

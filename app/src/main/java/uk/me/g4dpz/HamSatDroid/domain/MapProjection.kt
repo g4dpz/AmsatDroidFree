@@ -147,10 +147,19 @@ object MapProjection {
         val scratch = SatPos()
         val out = ArrayList<TimedGeoPoint>(expected)
         // Only reuse cached samples when the requested start sits inside [existing.first, existing.last]: a backward
-        // wall-clock jump (fromMillis < existing.first) must recalculate from fromMillis so leading samples aren't lost.
+        // wall-clock jump (fromMillis < existing.first) recalculates from fromMillis so leading samples aren't lost.
+        // For unaligned refreshes (e.g. cached at 0, 30s, 60s and refreshed at 30.001s), retain the cached sample
+        // immediately before fromMillis (within one step) so the leading segment behind the live marker isn't dropped.
         if (existing.isNotEmpty() && existing.first().timeMillis <= fromMillis && existing.last().timeMillis >= fromMillis) {
-            for (sample in existing) {
-                if (sample.timeMillis in fromMillis until end) out.add(sample)
+            var leadIdx = -1
+            for (idx in existing.indices) {
+                if (existing[idx].timeMillis <= fromMillis) leadIdx = idx else break
+            }
+            if (leadIdx >= 0 && fromMillis - existing[leadIdx].timeMillis < stepMs) {
+                for (idx in leadIdx until existing.size) {
+                    val sample = existing[idx]
+                    if (sample.timeMillis < end) out.add(sample) else break
+                }
             }
         }
         var t = if (out.isEmpty()) fromMillis else out.last().timeMillis + stepMs

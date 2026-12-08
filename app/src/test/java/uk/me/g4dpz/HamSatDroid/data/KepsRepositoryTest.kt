@@ -536,9 +536,13 @@ class KepsRepositoryTest {
         val reversedOrder = """{"elements":[{"name":"SAT \"A\" [1]","catnum":1}],"source":"X","fetchedAtMillis":987654321,"schema":1}"""
         assertEquals(987654321L, KepsJson.decodeFetchedAtMillis(reversedOrder))
 
-        // Rejects wrong schema, non-positive timestamps, and corrupt JSON
-        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":2,"fetchedAtMillis":999,"elements":[]}"""))
-        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"fetchedAtMillis":0,"elements":[]}"""))
+        // Rejects wrong schema, non-positive timestamps, truncated JSON, missing required fields, and corrupt JSON
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":2,"source":"X","fetchedAtMillis":999,"elements":[]}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":0,"elements":[]}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"fetchedAtMillis":987654321"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321,"elements":[{"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321}"""))
+        assertNull(KepsJson.decodeFetchedAtMillis("""{"schema":1,"source":"X","fetchedAtMillis":987654321,"elements":[]} trailing"""))
         assertNull(KepsJson.decodeFetchedAtMillis("{ not valid json"))
         assertNull(KepsJson.decodeFetchedAtMillis(""))
     }

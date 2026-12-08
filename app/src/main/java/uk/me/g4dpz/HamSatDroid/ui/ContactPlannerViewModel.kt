@@ -352,6 +352,8 @@ class ContactPlannerViewModel(
                     val nowNanos = System.nanoTime()
                     if (nowNanos - lastEmitNanos >= PROGRESS_EMIT_INTERVAL_NANOS) {
                         lastEmitNanos = nowNanos
+                        val now = Instant.ofEpochMilli(clock())
+                        accumulatedWindows.removeAll { !it.end.isAfter(now) }
                         if (windowsDirty) {
                             accumulatedWindows.sortBy { it.start }
                             windowsDirty = false
@@ -369,6 +371,8 @@ class ContactPlannerViewModel(
                 }
             // A search that was stopped or replaced during its last result must not mark the new one as done
             ensureActive()
+            val endNow = Instant.ofEpochMilli(clock())
+            accumulatedWindows.removeAll { !it.end.isAfter(endNow) }
             if (windowsDirty) accumulatedWindows.sortBy { it.start }
             val finalWindows = accumulatedWindows.toList()
             val finalUsable = accumulatedUsable.toList()
