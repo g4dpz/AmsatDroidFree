@@ -119,10 +119,10 @@ The menu is the three dots at the top right of the main screen.
      left out.
 
 4.12 Tap a pass of a satellite other than the one picked under One satellite.
-     Its sky view should open. Go back, choose One satellite: the list should
-     be cleared, and the Satellite list should still show the satellite you
-     had picked. Press Calculate pass again, so the next parts have passes to
-     use.
+     Its sky view should open (on a tablet it is shown beside the list). Go
+     back if needed, and choose One satellite: the list should be cleared, and
+     the Satellite list should still show the satellite you had picked. Press
+     Calculate pass again, so the next parts have passes to use.
 
 
 5. Sky view, Doppler and Aim (best during a real pass)
