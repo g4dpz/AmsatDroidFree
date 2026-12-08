@@ -93,7 +93,12 @@ warning. (The exact coordinates are redacted.)*
   those. Until a list is chosen the list is just the ISS. The picker always
   keeps the satellite currently selected.
 - **Pass prediction** for your location, with a selectable time window, start
-  time and minimum elevation.
+  time and minimum elevation. Each card turns orange with a countdown from your
+  alert lead time before AOS, and green with a countdown to LOS while the
+  satellite is up; a pass leaves the list when it ends.
+- **My satellites**: the passes of all your chosen satellites in one list, in
+  time order, each card naming its satellite, with geostationary satellites
+  such as QO-100 shown as Always up. One satellite at a time stays the default.
 - **Sky view** of the selected pass, with the live satellite position.
 - **Ground-track map** with footprint, updated each second, optionally centred on your home longitude.
 - **Doppler-corrected frequencies** from the OscarWatch transponder database
@@ -111,9 +116,13 @@ warning. (The exact coordinates are redacted.)*
   station and another one (saved by name and locator, up to 10), with the best
   moment, the total path and the look angles at both ends through each window.
   It is informational and has no alerts or Doppler figures.
-- **Scheduled keps refresh** that keeps orbital elements current in the
-  background, from Celestrak (JSON) or AMSAT (TLE).
-- **Home-screen widget** showing the next pass for the last selected satellite.
+- **Orbital elements from two sources**, OscarWatch and AMSAT, combined so each
+  satellite uses the newest elements, updated every 6, 12 or 24 hours or by
+  hand. Elements are flagged as old after 7 days and not used after 30 days
+  (90 for higher orbits). An **Orbital data diagnostics** screen compares the
+  sources and can share a report.
+- **Home-screen widget** showing the next pass for the selected satellite, or
+  across your satellites in My satellites mode.
 - **Adaptive layouts** (phone, two-pane tablet, landscape dashboard), a
   **red night mode**, per-app **language** support, and **keep-screen-on**
   while tracking.
@@ -181,8 +190,9 @@ The same database powers Peter's cross-platform
 [OscarWatch-Tracker](https://github.com/magicbug/OscarWatch-Tracker) desktop app,
 so the two stay in step.
 
-Orbital elements (keps) are a separate data source, downloaded from Celestrak or
-AMSAT.
+Orbital elements (keps) are a separate data source: OscarWatch
+(<https://tle.oscarwatch.org/>) and AMSAT's JSON GP bulletin, combined on the
+device.
 
 ## Project layout
 
@@ -200,8 +210,9 @@ app/src/main/res/raw/                          bundled keps and transponder data
 - Transponder frequencies: the **OscarWatch** database by Peter Goodhall
   (MM9SQL) — <https://github.com/magicbug/OscarWatch-Tracker>,
   synced from <https://tle.oscarwatch.org/>.
-- Orbital elements: [Celestrak](https://celestrak.org/) and
-  [AMSAT](https://www.amsat.org/).
+- Orbital elements: [OscarWatch](https://tle.oscarwatch.org/) and
+  [AMSAT](https://www.amsat.org/); earlier versions also used
+  [Celestrak](https://celestrak.org/).
 
 ## Disclaimer
 

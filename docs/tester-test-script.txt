@@ -1,4 +1,4 @@
-AmsatDroid test script (version 2.3.0)
+AmsatDroid test script (version 2.6.0)
 ======================================
 
 This takes about 20 minutes, plus one real satellite pass for part 5. You don't
@@ -55,23 +55,20 @@ The menu is the three dots at the top right of the main screen.
 3. Keps (orbital data)
 ----------------------
 
-3.1  Open the menu. Under the Update keps heading, tap
-     "Amateur (celestrak.org)". It should report that the keps were updated,
-     or say when they can be downloaded again.
+3.1  Open the menu and tap Update keps. It should report that the keps were
+     updated, with the number of satellites.
 
-3.2  Open the menu again and, under Update keps, tap
-     "New launches (celestrak.org)". Menu, About should now name New
-     launches as the keps source.
+3.2  Menu, Settings, under Orbital elements (keps). Orbital element sources
+     should have OscarWatch and AMSAT.org JSON GP both ticked. Untick one,
+     then try to untick the other: the app should not let you switch both off.
+     Tick the first one again.
 
-3.3  Now both sources are stored. In Settings, under Orbital elements (keps),
-     change Keps source back to "Amateur (celestrak.org)", then to
-     "New launches (celestrak.org)" again. Each time, menu, About should
-     name the source you chose straight away, with no download or wait. The
-     selected satellite may stay the same if both sources have it.
+3.3  Change Automatic update interval to Every 12 hours, then back to Every 24
+     hours.
 
-3.4  Finally, set Keps source back to "Amateur (celestrak.org)". New
-     launches only lists satellites launched in the last 30 days, so the
-     rest of this script needs Amateur.
+3.4  Press Orbital data diagnostics. It should show how many satellites each
+     source has and how many are common to both. Optional: press Share report
+     and check that it holds nothing personal (no location or callsign).
 
 
 4. Your satellites and passes
@@ -92,18 +89,37 @@ The menu is the three dots at the top right of the main screen.
 4.4  Choose a satellite you know, such as ISS or SO-50, set "Calculate passes
      for the next" to 24 hours, and press Calculate pass.
 
-4.5  Compare a few pass times with a tracker you trust (another app or a
-     website). Note any that differ by more than a minute.
+4.5  Below Calculate pass, a line should name the satellite, the source of its
+     elements (OscarWatch or AMSAT) and their epoch.
 
-4.6  Set Minimum elevation to 20 degrees. Only passes that reach 20 degrees
+4.6  Compare a few pass times with a tracker you trust (another app or a
+     website). Note any that differ by more than a minute. If they differ a
+     lot, check how old the other tracker's keps are.
+
+4.7  Pass colours: a card is grey until your Alert lead time (Settings, Pass
+     alerts) before AOS, then orange with "AOS in" counting down, then green
+     with "LOS in" while the satellite is up. When the pass ends the card
+     should leave the list. Keep the list open over a pass to see it.
+
+4.8  Set Minimum elevation to 20 degrees. Only passes that reach 20 degrees
      should be listed; a pass you have tapped stays, marked "Below the 20°
      minimum". Set it back to 0 degrees.
 
-4.7  Press Change start time, pick tomorrow, and calculate again. Then press
+4.9  Press Change start time, pick tomorrow, and calculate again. Then press
      Use current time and press Calculate pass once more, so the list shows
      passes from now again.
 
-4.8  Rotate the device. The list and your choices should stay.
+4.10 Rotate the device. The list and your choices should stay.
+
+4.11 At the top of the main screen, choose My satellites and press Calculate
+     pass. The list should show the passes of all your ticked satellites
+     together, in time order, each card with its satellite's name. If you
+     ticked QO-100, it should appear under Always up.
+
+4.12 Tap a pass of a satellite other than the one picked under One satellite.
+     Its sky view should open. Go back, choose One satellite: the list should
+     be cleared, and the Satellite list should still show the satellite you
+     had picked.
 
 
 5. Sky view, Doppler and Aim (best during a real pass)
@@ -154,7 +170,8 @@ The menu is the three dots at the top right of the main screen.
      station far away); both are correct.
 
 7.4  Add the AmsatDroid widget to your home screen. It should show the next
-     pass of your selected satellite.
+     pass of your selected satellite, or, with My satellites chosen, the next
+     pass across your satellites.
 
 7.5  In Settings, set Theme to Red night. Everything should be readable in red.
 
