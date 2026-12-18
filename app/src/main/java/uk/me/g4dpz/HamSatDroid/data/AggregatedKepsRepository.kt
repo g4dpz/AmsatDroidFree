@@ -48,6 +48,11 @@ sealed interface MultiProviderRefreshResult {
          * silently take the wrong path.
          */
         val aggregateVersion: Long,
+        /**
+         * The aggregate file's modification time, read inside `REFRESH_LOCK` straight after it was written, so it
+         * belongs to this catalogue and not to a later write by another refresh. Null if there is no file.
+         */
+        val aggregateModifiedMillis: Long?,
     ) : MultiProviderRefreshResult
 
     /**
@@ -132,6 +137,15 @@ class AggregatedKepsRepository(
         }
     }
 
+    /** A catalogue with the version and file modification time captured with it, inside `REFRESH_LOCK`. */
+    internal data class Reaggregated(val catalogue: AggregatedCatalogue?, val version: Long, val modifiedMillis: Long?)
+
+    /**
+     * [catalogue] as a reload would show it now: elements that have expired or decayed since it was built (a slow
+     * refresh can cross the 30-day line while it runs) are left out, with a clock read at this moment.
+     */
+    fun activeNow(catalogue: AggregatedCatalogue): AggregatedCatalogue = filterActive(catalogue, clock())
+
     /** Timestamp of the persisted aggregate catalogue file, or null if none exists yet. */
     fun lastModifiedMillis(): Long? = files.lastModified(AggregatedKepsStore.AGGREGATE_FILE)
 
@@ -170,13 +184,13 @@ class AggregatedKepsRepository(
      * rather than falling back to bundled 2010 elements.
      */
     fun reaggregate(allowEpochRegression: Boolean = true): AggregatedCatalogue? =
-        reaggregateWithVersion(allowEpochRegression).first
+        reaggregateWithVersion(allowEpochRegression).catalogue
 
     /**
      * Same as [reaggregate], also returning the [aggregateVersion] captured before releasing [REFRESH_LOCK] so callers
      * can avoid stale out-of-order UI publication without re-reading the file from disk on the uncontended path.
      */
-    internal fun reaggregateWithVersion(allowEpochRegression: Boolean = true): Pair<AggregatedCatalogue?, Long> =
+    internal fun reaggregateWithVersion(allowEpochRegression: Boolean = true): Reaggregated =
         synchronized(REFRESH_LOCK) {
             val cfg = config()
             val now = clock()
@@ -185,7 +199,7 @@ class AggregatedKepsRepository(
             if (!anyEnabledHasStoredCache) {
                 files.delete(AggregatedKepsStore.AGGREGATE_FILE)
                 val version = AGGREGATE_VERSION.incrementAndGet()
-                return@synchronized null to version
+                return@synchronized Reaggregated(null, version, null)
             }
             val snapshots = cfg.enabledProviderIds.map { id ->
                 val elements = caches[id]?.elements.orEmpty()
@@ -210,7 +224,7 @@ class AggregatedKepsRepository(
             )
             val writeError = writeAggregate(aggregated)
             val result = if (writeError == null) aggregated else previous?.let { filterActive(it, now) }
-            result to AGGREGATE_VERSION.get()
+            Reaggregated(result, AGGREGATE_VERSION.get(), files.lastModified(AggregatedKepsStore.AGGREGATE_FILE))
         }
 
     /**
@@ -459,6 +473,7 @@ class AggregatedKepsRepository(
             providerResults = summaries,
             anyProviderFailed = anyFailed,
             aggregateVersion = AGGREGATE_VERSION.get(),
+            aggregateModifiedMillis = files.lastModified(AggregatedKepsStore.AGGREGATE_FILE),
         )
     }
 

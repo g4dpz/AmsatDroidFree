@@ -239,7 +239,7 @@ class AppViewModelAggregationTest {
 
         // Simulate an older concurrent refresh finishing late and attempting to apply staleCatalogue with staleVersion:
         // version mismatch must reload latest disk state (5 satellites) rather than resurrecting the 10-sat catalogue.
-        vm.applyLoadedCatalogue(staleCatalogue, staleVersion, vm.state.value.selectedCatnum)
+        vm.applyLoadedCatalogue(staleCatalogue, staleVersion, aggregatedRepo().lastModifiedMillis(), vm.state.value.selectedCatnum)
         assertEquals(5, vm.state.value.satellites.size)
 
         // Partial failure on Completed records lastFailure via applyAggregated without needing finally re-read.
@@ -269,8 +269,45 @@ class AppViewModelAggregationTest {
         assertTrue(result.anyProviderFailed)
         // the aggregate is deleted and the version moves on before the result is published
         files().delete(AggregatedKepsStore.AGGREGATE_FILE)
-        vm.applyLoadedCatalogue(result.catalogue, result.aggregateVersion - 1, vm.state.value.selectedCatnum)
+        vm.applyLoadedCatalogue(result.catalogue, result.aggregateVersion - 1, result.aggregateModifiedMillis, vm.state.value.selectedCatnum)
         assertNotEquals("the single-source copy is showing", "AGGREGATED", vm.state.value.keps?.source)
         assertEquals(ProviderIds.OSCARWATCH, vm.state.value.keps?.lastFailure?.source)
+    }
+
+    @Test
+    fun aFileWrittenAfterARefreshWasPublishedIsNoticedAtTheNextStart() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        val repo = aggregatedRepo()
+        now += 60_000L
+        val result = repo.refresh(respectPermanentBackoff = false) as MultiProviderRefreshResult.Completed
+        assertEquals("the stamp belongs to the file just written", File(tmp.root, "data/${AggregatedKepsStore.AGGREGATE_FILE}").lastModified(), result.aggregateModifiedMillis)
+        // another writer (the background worker) replaces the file, with a later time, before this result is shown
+        val smaller = result.catalogue.copy(satellites = result.catalogue.satellites.take(2))
+        files().writeTextAtomic(AggregatedKepsStore.AGGREGATE_FILE, AggregatedKepsStore.encodeAggregate(smaller))
+        val file = File(tmp.root, "data/${AggregatedKepsStore.AGGREGATE_FILE}")
+        file.setLastModified(result.aggregateModifiedMillis!! + 5_000L)
+        assertEquals("no version bump: the raw write is invisible to the version check", result.aggregateVersion, repo.aggregateVersion())
+        vm.applyLoadedCatalogue(result.catalogue, result.aggregateVersion, result.aggregateModifiedMillis, vm.state.value.selectedCatnum)
+        assertEquals(result.catalogue.satellites.size, vm.state.value.satellites.size)
+        // the time recorded is the stamp of the catalogue shown, not the newer file's, so the next start reloads
+        vm.onStart()
+        assertEquals(2, vm.state.value.satellites.size)
+    }
+
+    @Test
+    fun aRefreshThatCrossesTheExpiryLineShowsWhatAReloadWouldShow() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        val before = vm.state.value.satellites.size
+        assertEquals(10, before)
+        now += 60_000L
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { now += 40L * 86_400_000L; DownloadResponse(200, owTle) }
+        vm.refreshAllKeps(userRequested = true) // the clock moves 40 days while the fetch is in flight
+        val reloaded = viewModel().state.value.satellites.map { it.catnum }.toSet()
+        assertTrue("some elements have expired by now ($before before)", reloaded.size < before)
+        assertEquals(reloaded, vm.state.value.satellites.map { it.catnum }.toSet())
     }
 }

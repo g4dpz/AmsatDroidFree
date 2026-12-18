@@ -79,8 +79,8 @@ object MapProjection {
      * The original decided "jump" as more than 180 units whatever the map's width, which only suited a map 360 units
      * wide; here a jump is more than half the map's width, the same thing at every size.
      *
-     * REFERENCE IMPLEMENTATION: the app draws with [tracePolylinesFlat]; this stays, unused by the app, as the plain
-     * version the flat path is checked against in `MapProjectionTest`. Do not "optimise" it.
+     * The app draws with [tracePolylinesFlat]; this stays, unused by the app, as the plain version the flat path is
+     * checked against in `MapProjectionTest`. Do not "optimise" it.
      */
     fun polylines(
         points: List<GeoPoint>,
@@ -235,9 +235,10 @@ object MapProjection {
     /**
      * The edge of the area from which the satellite can be seen, from `SatPos.rangeCircle` (rows of lat, lon in degrees).
      *
-     * REFERENCE IMPLEMENTATION: the app draws with [tracePolylinesFlat] and `SatPos.rangeCircleFlat()`, which build no
-     * objects per point. This and [polylines] stay, unused by the app, as the plain version that `MapProjectionTest`
-     * checks the flat path against point for point; do not "optimise" them, that would remove the only check.
+     * The app draws with [tracePolylinesFlat] and `SatPos.rangeCircleFlat()`, which build no objects per point. This and
+     * [polylines] stay, unused by the app, as the plain version that `MapProjectionTest` checks the flat path against
+     * point for point (the projection and the indexing; the footprint's own maths is pinned by `RangeCircleGoldenTest`).
+     * Do not "optimise" them: that would remove that check.
      */
     fun footprint(rangeCircle: Array<DoubleArray>): List<GeoPoint> = rangeCircle.map { GeoPoint(it[0], it[1]) }
 }

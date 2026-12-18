@@ -116,8 +116,11 @@ class SatPos() {
     /**
      * The footprint range circle as 360 pairs of latitude and longitude, in degrees.
      *
-     * REFERENCE IMPLEMENTATION: the map draws from [rangeCircleFlat], which makes no per-point arrays. This one is kept
-     * (and still built on demand) so `MapProjectionTest` and `RangeCircleTest` can check the flat version against it.
+     * The map draws from [rangeCircleFlat], which makes no per-point arrays; this boxed form is built from the same
+     * calculation and kept for `MapProjection.footprint` and the tests. It is NOT an independent check on the
+     * trigonometry. `RangeCircleGoldenTest` pins that against coordinates written by the code on master before the flat
+     * rewrite; `MapProjectionTest` compares the flat drawing path with this form, which checks the projection and the
+     * indexing.
      */
     val rangeCircle: Array<DoubleArray>
         get() {

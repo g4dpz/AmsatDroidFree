@@ -18,7 +18,10 @@ import java.math.BigDecimal
 /**
  * Upgrade compatibility of the hand-written JSON persistence (perf pass 2). The files in
  * `src/test/resources/keps_compat_2_5/` were written by the code on master before that rewrite, from the data built
- * here (`FixtureGeneratorTest`, run on master, 18 Dec 2026). They include quotes, backslashes, a newline, a control
+ * here. To regenerate them: check out master at `6b29d30` (the encoders before the rewrite), add a throwaway test that
+ * builds the same objects as this file and writes them with `ProviderCache`, `AggregatedKepsRepository` and the
+ * per-source keps store into a temp directory, run it, and copy the four files over. The throwaway test was not
+ * kept: the fixtures are the record, and the test below fails if the encoders drift from them. They include quotes, backslashes, a newline, a control
  * character, accents, a snowflake and a surrogate pair, and every nullable field both set and null.
  *
  * Three things are pinned: the new decoders read those files into exactly the same objects; the new encoders write the

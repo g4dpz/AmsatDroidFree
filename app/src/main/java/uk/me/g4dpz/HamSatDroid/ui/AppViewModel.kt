@@ -170,9 +170,9 @@ class AppViewModel(
                     .collect { (enabled, _, _) ->
                         val newlyEnabled = enabled.filter { it !in previousEnabled }
                         previousEnabled = enabled
-                        val (reaggregated, version) = aggregatedKeps.reaggregateWithVersion(allowEpochRegression = true)
-                        if (reaggregated != null) {
-                            applyLoadedCatalogue(reaggregated, version, currentSelection())
+                        val r = aggregatedKeps.reaggregateWithVersion(allowEpochRegression = true)
+                        if (r.catalogue != null) {
+                            applyLoadedCatalogue(r.catalogue, r.version, r.modifiedMillis, currentSelection())
                         } else {
                             reload(currentSelection())
                         }
@@ -654,7 +654,7 @@ class AppViewModel(
             when (val result = repo.refresh(respectPermanentBackoff = !userRequested)) {
                 is MultiProviderRefreshResult.Completed -> {
                     val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
-                    applyLoadedCatalogue(result.catalogue, result.aggregateVersion, preferred)
+                    applyLoadedCatalogue(result.catalogue, result.aggregateVersion, result.aggregateModifiedMillis, preferred)
                     appliedCompleted = true
                     _events.trySend(
                         UiEvent.AggregatedKepsUpdated(
@@ -798,9 +798,13 @@ class AppViewModel(
     }
 
     private fun loadAndApplyLocked(preferred: Int?): LoadedKeps {
+        // The modification time is read BEFORE the file: a write that lands in between leaves the content newer than
+        // the time recorded, so the next onStart sees a different time and reloads (one spare reload), whereas reading
+        // the time after could record a newer file's time against older content and never notice.
+        val modified = aggregatedKeps?.lastModifiedMillis()
         val catalogue = aggregatedKeps?.loadCatalogue()
         if (catalogue != null) {
-            return applyCatalogueLocked(catalogue, preferred)
+            return applyCatalogueLocked(catalogue, modified, preferred)
         }
         val loaded = keps.load()
         kepsModified = currentKepsModified()
@@ -813,27 +817,36 @@ class AppViewModel(
      * captured under `REFRESH_LOCK`; otherwise reloads from disk so concurrent updates always converge on the latest
      * persisted state.
      */
-    internal fun applyLoadedCatalogue(catalogue: AggregatedCatalogue, version: Long, preferred: Int?): LoadedKeps =
+    internal fun applyLoadedCatalogue(
+        catalogue: AggregatedCatalogue,
+        version: Long,
+        modifiedMillis: Long?,
+        preferred: Int?,
+    ): LoadedKeps =
         synchronized(reloadLock) {
             if (aggregatedKeps != null && aggregatedKeps.aggregateVersion() != version) {
                 val loaded = loadAndApplyLocked(preferred)
                 if (loaded.source != SOURCE_AGGREGATED) {
-                    // The aggregate was removed after this refresh, so the single-source copy is showing; the legacy
-                    // path knows nothing of provider failures, but this refresh's still apply
+                    // The aggregate was removed after this refresh, so the single-source copy is showing. That legacy
+                    // copy has no provider failure state of its own, so this refresh's failures are applied here to
+                    // keep the banner visible
                     val lastFailure = latestProviderFailure(aggregatedKeps)
                     _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
                 }
                 loaded
             } else {
-                applyCatalogueLocked(catalogue, preferred)
+                // The catalogue was built before the network fetches finished; expire what has expired since, as a
+                // reload (loadCatalogue) would, so the two ways of showing a catalogue agree
+                val current = aggregatedKeps?.activeNow(catalogue) ?: catalogue
+                applyCatalogueLocked(current, modifiedMillis, preferred)
             }
         }
 
-    private fun applyCatalogueLocked(catalogue: AggregatedCatalogue, preferred: Int?): LoadedKeps {
+    private fun applyCatalogueLocked(catalogue: AggregatedCatalogue, modifiedMillis: Long?, preferred: Int?): LoadedKeps {
         val tles = catalogue.satellites.mapNotNull { sat ->
             runCatching { TLE.fromElements(sat.elements) }.getOrNull()
         }
-        kepsModified = aggregatedKeps?.lastModifiedMillis()
+        kepsModified = modifiedMillis
         applyAggregated(catalogue, tles, preferred)
         return LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
     }
