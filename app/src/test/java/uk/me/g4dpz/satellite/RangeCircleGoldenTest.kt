@@ -4,7 +4,6 @@ package uk.me.g4dpz.satellite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -26,7 +25,7 @@ class RangeCircleGoldenTest {
     private data class Row(val lat: Double, val lon: Double, val altitude: Double, val azimuth: Int, val expLat: Double, val expLon: Double)
 
     private val rows: List<Row> by lazy {
-        File("src/test/resources/rangecircle_golden.txt").readLines().filterNot { it.startsWith("#") || it.isBlank() }.map { line ->
+        javaClass.classLoader!!.getResourceAsStream("rangecircle_golden.txt")!!.bufferedReader().use { it.readLines() }.filterNot { it.startsWith("#") || it.isBlank() }.map { line ->
             val p = line.trim().split(' ')
             Row(p[0].toDouble(), p[1].toDouble(), p[2].toDouble(), p[3].toInt(), p[4].toDouble(), p[5].toDouble())
         }

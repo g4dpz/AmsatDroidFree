@@ -658,10 +658,12 @@ class AppViewModel(
                     val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
                     val shown = synchronized(reloadLock) {
                         applyLoadedCatalogue(result.catalogue, result.aggregateVersion, result.aggregateModifiedMillis, preferred)
-                        appliedCatalogue ?: result.catalogue // what is on screen, which may have lost expired entries
+                        appliedCatalogue // null when a newer change replaced it with the single-source copy
                     }
                     appliedCompleted = true
-                    _events.trySend(
+                    // The message counts what is on screen; when the refresh was superseded by a legacy copy there is
+                    // no aggregate to count, so no "updated" message is sent
+                    if (shown != null) _events.trySend(
                         UiEvent.AggregatedKepsUpdated(
                             totalCount = shown.satellites.size,
                             providerResults = result.providerResults,
@@ -830,34 +832,32 @@ class AppViewModel(
         modifiedMillis: Long?,
         preferred: Int?,
     ): LoadedKeps = synchronized(reloadLock) {
-        // Check, publish and any fallback reload all happen while aggregate writes are held off, so a write cannot
-        // land between the version check and the publication (it would otherwise leave this older catalogue showing)
         val repo = aggregatedKeps
-        if (repo == null) applyCatalogueLocked(catalogue, modifiedMillis, preferred)
-        else repo.whileWritesPaused { publishChecked(repo, catalogue, version, modifiedMillis, preferred) }
+        if (repo == null) {
+            applyCatalogueLocked(catalogue, modifiedMillis, preferred)
+        } else {
+            // Expire what has expired since the catalogue was built (before the network fetches finished), as a reload
+            // (loadCatalogue) would, so the two ways of showing a catalogue agree. Done before the check: the check
+            // and the publication run with aggregate writes held off, so they should be short.
+            val current = repo.activeNow(catalogue)
+            repo.ifVersionIs(
+                expected = version,
+                onCurrent = { applyCatalogueLocked(current, modifiedMillis, preferred) },
+                onSuperseded = { reloadAfterSupersededRefresh(repo, preferred) },
+            )
+        }
     }
 
-    private fun publishChecked(
-        repo: AggregatedKepsRepository,
-        catalogue: AggregatedCatalogue,
-        version: Long,
-        modifiedMillis: Long?,
-        preferred: Int?,
-    ): LoadedKeps {
-        if (repo.aggregateVersion() != version) {
-            val loaded = loadAndApplyLocked(preferred)
-            if (loaded.source != SOURCE_AGGREGATED) {
-                // The aggregate was removed after this refresh, so the single-source copy is showing. That legacy
-                // copy has no provider failure state of its own, so this refresh's failures are applied here to
-                // keep the banner visible
-                val lastFailure = latestProviderFailure(repo)
-                _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
-            }
-            return loaded
+    private fun reloadAfterSupersededRefresh(repo: AggregatedKepsRepository, preferred: Int?): LoadedKeps {
+        val loaded = loadAndApplyLocked(preferred)
+        if (loaded.source != SOURCE_AGGREGATED) {
+            // The aggregate was removed after this refresh, so the single-source copy is showing. That legacy
+            // copy has no provider failure state of its own, so this refresh's failures are applied here to
+            // keep the banner visible
+            val lastFailure = latestProviderFailure(repo)
+            _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
         }
-        // The catalogue was built before the network fetches finished; expire what has expired since, as a
-        // reload (loadCatalogue) would, so the two ways of showing a catalogue agree
-        return applyCatalogueLocked(repo.activeNow(catalogue), modifiedMillis, preferred)
+        return loaded
     }
 
     private fun applyCatalogueLocked(catalogue: AggregatedCatalogue, modifiedMillis: Long?, preferred: Int?): LoadedKeps {

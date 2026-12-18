@@ -99,11 +99,17 @@ class AggregatedKepsRepository(
     fun aggregateVersion(): Long = AGGREGATE_VERSION.get()
 
     /**
-     * Runs [block] while no aggregate write or delete can happen: they all hold `REFRESH_LOCK` from the file operation
-     * to the version bump, so inside here the version and the file agree. A caller that checks [aggregateVersion] and
-     * then publishes or reloads does both in here, so a write cannot land between the check and the publication.
+     * Runs [onCurrent] if [expected] is still the aggregate version, otherwise [onSuperseded], with aggregate writes
+     * held off for the duration. A write holds `WRITE_LOCK` from replacing (or deleting) the file to bumping the
+     * version, so the check and what follows cannot be split by one. That lock is held for the file operation only,
+     * not for a download, so this does not wait for a refresh in flight. Keep [onCurrent] short.
      */
-    internal fun <T> whileWritesPaused(block: () -> T): T = synchronized(REFRESH_LOCK) { block() }
+    internal fun <T> ifVersionIs(expected: Long, onCurrent: () -> T, onSuperseded: () -> T): T =
+        synchronized(WRITE_LOCK) { if (AGGREGATE_VERSION.get() == expected) onCurrent() else onSuperseded() }
+
+    /** A test seam: called inside the write lock after the file operation and before the version bump. */
+    @Volatile
+    internal var beforeVersionBump: (() -> Unit)? = null
 
     fun loadCatalogue(): AggregatedCatalogue? {
         val text = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE) ?: return null
@@ -204,8 +210,11 @@ class AggregatedKepsRepository(
             val caches = cfg.enabledProviderIds.associateWith { id -> loadProviderCache(id) }
             val anyEnabledHasStoredCache = caches.values.any { it != null && it.elements.isNotEmpty() }
             if (!anyEnabledHasStoredCache) {
-                files.delete(AggregatedKepsStore.AGGREGATE_FILE)
-                val version = AGGREGATE_VERSION.incrementAndGet()
+                val version = synchronized(WRITE_LOCK) {
+                    files.delete(AggregatedKepsStore.AGGREGATE_FILE)
+                    beforeVersionBump?.invoke()
+                    AGGREGATE_VERSION.incrementAndGet()
+                }
                 return@synchronized Reaggregated(null, version, null)
             }
             val snapshots = cfg.enabledProviderIds.map { id ->
@@ -583,11 +592,12 @@ class AggregatedKepsRepository(
     }
 
     private fun writeAggregate(catalogue: AggregatedCatalogue): IOException? = try {
-        files.writeTextAtomic(
-            AggregatedKepsStore.AGGREGATE_FILE,
-            AggregatedKepsStore.encodeAggregate(catalogue),
-        )
-        AGGREGATE_VERSION.incrementAndGet()
+        val text = AggregatedKepsStore.encodeAggregate(catalogue)
+        synchronized(WRITE_LOCK) {
+            files.writeTextAtomic(AggregatedKepsStore.AGGREGATE_FILE, text)
+            beforeVersionBump?.invoke()
+            AGGREGATE_VERSION.incrementAndGet()
+        }
         null
     } catch (e: IOException) {
         // Leave previous persisted aggregate intact on disk and let the caller report the failure.
@@ -597,7 +607,9 @@ class AggregatedKepsRepository(
     companion object {
         /** Prevents overlapping scheduled and manual multi-provider updates (FR-035). */
         private val REFRESH_LOCK = Any()
-        /** Monotonic counter bumped inside [REFRESH_LOCK] whenever `keps_aggregate.json` is written or deleted. */
+        /** Monotonic counter bumped inside [WRITE_LOCK] (and so [REFRESH_LOCK]) whenever `keps_aggregate.json` is written or deleted. */
         private val AGGREGATE_VERSION = AtomicLong(0L)
+        /** Held only from an aggregate file write or delete to the version bump, never across a download. */
+        private val WRITE_LOCK = Any()
     }
 }

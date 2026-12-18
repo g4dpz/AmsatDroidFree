@@ -324,19 +324,20 @@ class AppViewModelAggregationTest {
         val older = aggregatedRepo().loadCatalogue()!!
         val olderVersion = aggregatedRepo().aggregateVersion()
         val olderCount = older.satellites.size
-        // A background write holds the repository lock inside its config() call; it then writes a smaller catalogue
+        // A background write has replaced the file but not yet bumped the version; it writes a smaller catalogue
         val inWrite = java.util.concurrent.CountDownLatch(1)
         val letWriteGo = java.util.concurrent.CountDownLatch(1)
         val writer = AggregatedKepsRepository(
             files = files(),
             providers = { emptyList() },
-            config = {
+            config = { settings.aggregationConfig().copy(enabledProviderIds = listOf(ProviderIds.AMSAT_GP)) },
+            clock = { now },
+        ).apply {
+            beforeVersionBump = {
                 inWrite.countDown()
                 assertTrue(letWriteGo.await(10, java.util.concurrent.TimeUnit.SECONDS))
-                settings.aggregationConfig().copy(enabledProviderIds = listOf(ProviderIds.AMSAT_GP))
-            },
-            clock = { now },
-        )
+            }
+        }
         val writing = kotlin.concurrent.thread { writer.reaggregateWithVersion() }
         assertTrue(inWrite.await(10, java.util.concurrent.TimeUnit.SECONDS))
         val publishing = kotlin.concurrent.thread {
@@ -351,5 +352,34 @@ class AppViewModelAggregationTest {
         val onDisk = aggregatedRepo().loadCatalogue()!!.satellites.map { it.elements.catnum }.toSet()
         assertTrue("the write changed the catalogue", onDisk.size < olderCount)
         assertEquals("the screen converged on the written catalogue", onDisk, vm.state.value.satellites.map { it.catnum }.toSet())
+    }
+
+    @Test
+    fun aDownloadInFlightDoesNotHoldUpPublication() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        val catalogue = aggregatedRepo().loadCatalogue()!!
+        val version = aggregatedRepo().aggregateVersion()
+        val downloading = java.util.concurrent.CountDownLatch(1)
+        val letDownloadGo = java.util.concurrent.CountDownLatch(1)
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = {
+            downloading.countDown()
+            assertTrue(letDownloadGo.await(20, java.util.concurrent.TimeUnit.SECONDS))
+            DownloadResponse(200, owTle)
+        }
+        now += 60_000L
+        val refreshing = kotlin.concurrent.thread { aggregatedRepo().refresh(respectPermanentBackoff = false) }
+        assertTrue(downloading.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        // the refresh holds its lock across the download; showing a catalogue already built must not wait for it
+        val publishing = kotlin.concurrent.thread {
+            vm.applyLoadedCatalogue(catalogue, version, null, vm.state.value.selectedCatnum)
+        }
+        publishing.join(5_000)
+        val waited = publishing.isAlive
+        letDownloadGo.countDown()
+        refreshing.join(20_000)
+        publishing.join(10_000)
+        assertTrue("publication did not wait for the download", !waited)
     }
 }
