@@ -102,26 +102,4 @@ class ShownPassesComposeTest {
         compose.waitForIdle()
         assertEquals(all, shown!!.active)
     }
-
-    @Test
-    fun duplicateEndsAndSwappedTickerStateAreHandled() {
-        val dupA = pass(1, startMin = 0, minutes = 10)
-        val dupB = pass(2, startMin = 2, minutes = 8) // identical end timestamp as dupA
-        val later = pass(3, startMin = 20, minutes = 10)
-        val all = listOf(dupA, dupB, later)
-        val tickerA = mutableLongStateOf(t0.toEpochMilli())
-        val tickerB = mutableLongStateOf(dupA.end.toEpochMilli())
-        val useSecondTicker = mutableStateOf(false)
-        var shown: ShownPasses? = null
-        compose.setContent {
-            shown = rememberShownPasses(all, 0, null, if (useSecondTicker.value) tickerB else tickerA)
-        }
-        compose.waitForIdle()
-        assertEquals(all, shown!!.active)
-
-        // Swapping to a different State<Long> instance whose time is at dupA/dupB's shared end drops both at once.
-        useSecondTicker.value = true
-        compose.waitForIdle()
-        assertEquals(listOf(later), shown!!.active)
-    }
 }

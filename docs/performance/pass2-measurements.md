@@ -53,8 +53,8 @@ Debug builds draw every frame as janky, so only the CPU figure is used.
 | Map screen | 95.6 (85.6, 95.6, 96.3) | 88.7 (83.2, 88.7, 89.4) |
 
 The map screen uses about 7 percent less CPU on the branch in every round, and the median frame time was 65 ms
-against 61 ms. Both ran about 45 frames in 45 seconds. The main screen shows no gain, so `rememberActiveByEnd` has no
-measured benefit there. The sliding ground track was already on master, so the map gain comes from the flat footprint.
+against 61 ms. Both ran about 45 frames in 45 seconds. The main screen shows no gain, so the sorted-end-time filter
+(`rememberActiveByEnd`) that was tried for the live lists was removed again. The sliding ground track was already on master, so the map gain comes from the flat footprint.
 
 ## Saved data, on a device
 

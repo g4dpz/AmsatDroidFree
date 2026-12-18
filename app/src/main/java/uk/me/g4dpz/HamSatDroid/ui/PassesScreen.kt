@@ -100,7 +100,6 @@ import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.LocationNotSetBanner
 import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
 import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
-import uk.me.g4dpz.HamSatDroid.ui.components.rememberActiveByEnd
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Instant
 import java.time.LocalDateTime
@@ -976,8 +975,12 @@ internal fun rememberShownPasses(
     selectedPassId: String?,
     tickerState: State<Long>,
 ): ShownPasses {
-    // A pass leaves at its end, to the millisecond, as PassSummary.isOver says (see rememberActiveByEnd for the rule)
-    val active = rememberActiveByEnd(passes, tickerState) { it.end }
+    val active by remember(passes) {
+        derivedStateOf {
+            val now = Instant.ofEpochMilli(tickerState.value)
+            passes.filter { !it.isOver(now) }
+        }
+    }
     return remember(active, minElevation, selectedPassId) {
         ShownPasses(active, PassFilter.visible(active, minElevation, selectedPassId))
     }

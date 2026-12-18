@@ -58,7 +58,6 @@ import uk.me.g4dpz.HamSatDroid.ui.components.AlwaysUpPill
 import uk.me.g4dpz.HamSatDroid.ui.components.DropdownField
 import uk.me.g4dpz.HamSatDroid.ui.components.PassCountdownPill
 import uk.me.g4dpz.HamSatDroid.ui.components.COUNTDOWN_TICK_MILLIS
-import uk.me.g4dpz.HamSatDroid.ui.components.rememberActiveByEnd
 import uk.me.g4dpz.HamSatDroid.ui.components.rememberTicker
 import java.time.Duration
 import java.time.Instant
@@ -89,10 +88,10 @@ fun ContactPlannerScreen(
     val tickerState = rememberTicker(COUNTDOWN_TICK_MILLIS)
     val passColors = passCardColors()
     val formats = rememberDisplayFormats()
-    // A window that has finished goes from the list (checked each tick via sorted end timestamps so 1-second ticks
-    // do not allocate a new Instant or filtered list unless a window actually ends).
-    // A window leaves at its end, to the millisecond, as end.isAfter(now) says (see rememberActiveByEnd for the rule)
-    val windows = rememberActiveByEnd(state.windows, tickerState) { it.end }
+    // A window that has finished goes from the list (checked each tick; the list redraws only when it changes)
+    val windows by remember(state.windows) {
+        derivedStateOf { state.windows.filter { it.end.isAfter(Instant.ofEpochMilli(tickerState.value)) } }
+    }
     // Opening the station editor or another screen, or the app going to the background, stops the search
     LifecycleStartEffect(viewModel) {
         viewModel.onStart()
