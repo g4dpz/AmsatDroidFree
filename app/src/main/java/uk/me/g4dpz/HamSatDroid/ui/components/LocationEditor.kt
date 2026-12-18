@@ -2,7 +2,6 @@
 package uk.me.g4dpz.HamSatDroid.ui.components
 
 import android.content.Intent
-import android.location.LocationManager
 import android.os.CancellationSignal
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -45,13 +43,13 @@ import uk.me.g4dpz.HamSatDroid.location.LocationFetcher
 /** What the location editor is doing. */
 private sealed interface LocationUi {
     data object Idle : LocationUi
-    data class Fetching(val provider: String) : LocationUi
+    data object Fetching : LocationUi
     data class Message(val text: String, val openLocationSettings: Boolean = false) : LocationUi
 }
 
 /**
  * Editing the home location: the IARU locator, latitude and longitude fields kept in step by [LocatorSync], and the
- * Use GPS and Use network location buttons (one fix each, asking for permission first if needed). Used by the
+ * Use my location button (one approximate fix, asking for permission first if needed). Used by the
  * Settings screen and by the first-run setup guide, so both behave the same.
  *
  * Changes are saved as soon as they are made. A field is checked when the user finishes editing it (keyboard "Done",
@@ -114,19 +112,18 @@ fun LocationEditor(
     // ---- getting the position from the device ----
     var locationUi by remember { mutableStateOf<LocationUi>(LocationUi.Idle) }
     var cancelSignal by remember { mutableStateOf<CancellationSignal?>(null) }
-    var pendingProvider by remember { mutableStateOf<String?>(null) }
-
-    val gpsName = stringResource(R.string.location_provider_gps)
-    val networkName = stringResource(R.string.location_provider_network)
+    var pendingFetch by remember { mutableStateOf(false) }
+    val noProvider = stringResource(R.string.location_no_provider)
+    val providerOff = stringResource(R.string.location_provider_disabled)
     val notFound = stringResource(R.string.location_not_found)
     val permissionNeeded = stringResource(R.string.location_permission_needed)
     val unknownAccuracy = stringResource(R.string.location_accuracy_unknown)
 
-    fun startFetch(provider: String) {
+    fun startFetch() {
         val signal = CancellationSignal()
         cancelSignal = signal
-        locationUi = LocationUi.Fetching(provider)
-        locationFetcher.request(provider, signal) { outcome ->
+        locationUi = LocationUi.Fetching
+        locationFetcher.request(signal) { outcome ->
             cancelSignal = null
             locationUi = when (outcome) {
                 is LocationFetcher.Outcome.Found -> {
@@ -141,13 +138,8 @@ fun LocationEditor(
                     LocationUi.Message(resources.getString(R.string.location_set_with_accuracy, set, accuracy))
                 }
                 LocationFetcher.Outcome.ProviderDisabled ->
-                    LocationUi.Message(
-                        resources.getString(
-                            R.string.location_provider_disabled,
-                            if (provider == LocationManager.GPS_PROVIDER) gpsName else networkName
-                        ),
-                        openLocationSettings = true,
-                    )
+                    LocationUi.Message(providerOff, openLocationSettings = true)
+                LocationFetcher.Outcome.NoProvider -> LocationUi.Message(noProvider)
                 LocationFetcher.Outcome.NoFix -> LocationUi.Message(notFound)
                 LocationFetcher.Outcome.NoPermission -> LocationUi.Message(permissionNeeded)
             }
@@ -155,24 +147,27 @@ fun LocationEditor(
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val provider = pendingProvider
-        pendingProvider = null
-        if (provider != null) {
-            if (locationFetcher.missingPermissions(provider).isEmpty()) startFetch(provider)
+        val wanted = pendingFetch
+        pendingFetch = false
+        if (wanted) {
+            if (locationFetcher.missingPermissions().isEmpty()) startFetch()
             else locationUi = LocationUi.Message(permissionNeeded)
         }
     }
-
-    fun useProvider(provider: String) {
-        val missing = locationFetcher.missingPermissions(provider)
+    fun useMyLocation() {
+        if (locationFetcher.chosenProvider() == null) {
+            // nothing to ask for: no provider here works with approximate location
+            locationUi = LocationUi.Message(noProvider)
+            return
+        }
+        val missing = locationFetcher.missingPermissions()
         if (missing.isEmpty()) {
-            startFetch(provider)
+            startFetch()
         } else {
-            pendingProvider = provider
+            pendingFetch = true
             permissionLauncher.launch(missing.toTypedArray())
         }
     }
-
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // The locator comes first: it is the one way to set the location that works on every device.
         CommitField(
@@ -203,18 +198,8 @@ fun LocationEditor(
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (locationFetcher.hasGps) {
-                OutlinedButton(onClick = { useProvider(LocationManager.GPS_PROVIDER) }) {
-                    Text(stringResource(R.string.settings_use_gps))
-                }
-            }
-            OutlinedButton(onClick = { useProvider(LocationManager.NETWORK_PROVIDER) }) {
-                Text(stringResource(R.string.settings_use_network))
-            }
-        }
-        if (!locationFetcher.hasGps) {
-            Text(stringResource(R.string.settings_no_gps), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { useMyLocation() }) {
+            Text(stringResource(R.string.settings_use_my_location))
         }
     }
 

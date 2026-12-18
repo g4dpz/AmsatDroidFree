@@ -15,7 +15,7 @@ import android.os.Looper
 import java.util.function.Consumer
 
 /**
- * Gets the device's position once. On Android 11+ it uses the platform [LocationManager.getCurrentLocation]; on
+ * Gets the device's approximate position once, from the provider [LocationProviders.choose] picks. On Android 11+ it uses the platform [LocationManager.getCurrentLocation]; on
  * Android 10 (API 29), which the app also supports, that call does not exist, so a single update is requested
  * ([LocationManager.requestSingleUpdate]) with a timeout. Either way nothing keeps running after the answer, a cancel
  * or the timeout.
@@ -32,35 +32,35 @@ class LocationFetcher(private val context: Context) {
         /** The provider answered without a position (no fix, no network, timed out). */
         data object NoFix : Outcome
 
+        /** The device has no provider that works with approximate location. */
+        data object NoProvider : Outcome
+
         /** The location permission has not been granted. */
         data object NoPermission : Outcome
     }
 
-    /** True if the device has a GPS receiver. Some tablets (for example Wi-Fi-only models) may not. */
-    val hasGps: Boolean get() = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)
-
-    /** The permissions the user must grant before [provider] can be used. */
-    fun missingPermissions(provider: String): List<String> {
-        val needed = if (provider == LocationManager.GPS_PROVIDER) {
-            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        } else {
-            // The network provider works with approximate (coarse) location; precise is also fine.
-            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                emptyList()
-            } else {
-                listOf(Manifest.permission.ACCESS_COARSE_LOCATION)
-            }
-        }
-        return needed.filterNot(::granted)
+    /** The provider the button will use (see [LocationProviders.choose]), or null when the device has none. */
+    fun chosenProvider(): String? {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return LocationProviders.choose(Build.VERSION.SDK_INT, manager.allProviders)
     }
 
+    /** The permission the user must grant first: approximate location only, never precise. */
+    fun missingPermissions(): List<String> =
+        if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)) emptyList() else listOf(Manifest.permission.ACCESS_COARSE_LOCATION)
+
     /**
-     * Asks [provider] for one position. [onResult] is called once, on the main thread, unless [cancel] is triggered
-     * first (then it may not be called at all).
+     * Asks the chosen provider for one position. [onResult] is called once, on the main thread, unless [cancel] is
+     * triggered first (then it may not be called at all).
      */
-    fun request(provider: String, cancel: CancellationSignal, onResult: (Outcome) -> Unit) {
+    fun request(cancel: CancellationSignal, onResult: (Outcome) -> Unit) {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        if (missingPermissions(provider).isNotEmpty()) {
+        val provider = LocationProviders.choose(Build.VERSION.SDK_INT, manager.allProviders)
+        if (provider == null) {
+            onResult(Outcome.NoProvider)
+            return
+        }
+        if (missingPermissions().isNotEmpty()) {
             onResult(Outcome.NoPermission)
             return
         }

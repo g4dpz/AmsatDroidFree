@@ -96,11 +96,11 @@ In the Play Console choose Create app. Set the app name (AmsatDroid), default la
 These sit under Policy and programs, App content. Each must be finished before a production release.
 
 - **Privacy policy:** a public URL is required because the app requests location. State that location is used on the device only to compute pass predictions, and that the app does not send it to any server of its own. The app does use the network to download orbital elements (keps) and the transponder database; say so. Backups: the manifest sets `allowBackup="false"`, so the saved home latitude and longitude (in shared preferences) are not included in Android Auto Backup or device-to-device transfer. If that setting is ever turned back on, the coordinates can reach the user's Google account, and the policy and data safety answers must say so. The cost of `false` is that users restoring a phone must set their home location and preferences again.
-- **Data safety form:** location (approximate and precise) is processed on the device only and is not sent to the developer or any third party. Confirm each answer against the privacy policy.
+- **Data safety form:** location (approximate only) is processed on the device only and is not sent to the developer or any third party. Confirm each answer against the privacy policy.
 - **Content rating:** answer the questionnaire (a utility app, no user content, no ads).
 - **Target audience:** choose adults or a general audience; not directed at children.
 - **Ads:** none.
-- **Permissions to justify if asked** (from `AndroidManifest.xml`): `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` (home position), `POST_NOTIFICATIONS` (pass alerts), `SCHEDULE_EXACT_ALARM` (alerts at the set time), `POST_PROMOTED_NOTIFICATIONS` (Android 16 live notification), `RECEIVE_BOOT_COMPLETED` (re-arm alerts after reboot), `INTERNET` and `ACCESS_NETWORK_STATE` (keps and database download). If the console shows an exact alarm declaration, explain that alerts must fire before a satellite rises. Check whether it is required for your target API when you reach it.
+- **Permissions to justify if asked** (from `AndroidManifest.xml`): `ACCESS_COARSE_LOCATION` only (home position; the app does not hold `ACCESS_FINE_LOCATION`), `POST_NOTIFICATIONS` (pass alerts), `SCHEDULE_EXACT_ALARM` (alerts at the set time), `POST_PROMOTED_NOTIFICATIONS` (Android 16 live notification), `RECEIVE_BOOT_COMPLETED` (re-arm alerts after reboot), `INTERNET` and `ACCESS_NETWORK_STATE` (keps and database download). If the console shows an exact alarm declaration, explain that alerts must fire before a satellite rises. Check whether it is required for your target API when you reach it.
 
 ## 6. Store listing
 

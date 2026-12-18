@@ -38,9 +38,7 @@
     <string name="settings_locator_label">IARU locator</string>
     <string name="settings_latitude_label">Latitude (-90 to 90)</string>
     <string name="settings_longitude_label">Longitude (-180 to 180)</string>
-    <string name="settings_use_gps">Use GPS</string>
-    <string name="settings_use_network">Use network location</string>
-    <string name="settings_no_gps">This device has no GPS. Enter your locator, or try the network location.</string>
+    <string name="settings_use_my_location">Use my location</string>
     <string name="settings_getting_location">Retrieving location…</string>
     <string name="error_invalid_latitude">Invalid latitude, set to 0</string>
     <string name="error_invalid_longitude">Invalid longitude, set to 0</string>
@@ -52,17 +50,16 @@
     <string name="locator_problem_too_long">A locator has at most 8 characters.</string>
     <string name="locator_problem_zero_for_o">That is the digit zero. Did you mean the letter O?</string>
     <string name="locator_problem_o_for_zero">That is the letter O. Did you mean the digit zero?</string>
-    <string name="location_set">Location set to %1$s, %2$s (%3$s).</string>
+    <string name="location_set">Location set to %1$s, %2$s (%3$s), approximate.</string>
     <string name="location_set_with_accuracy">%1$s %2$s</string>
     <plurals name="location_accuracy">
         <item quantity="one">Accuracy: %1$d metre.</item>
         <item quantity="other">Accuracy: %1$d metres.</item>
     </plurals>
     <string name="location_accuracy_unknown">Accuracy unknown.</string>
-    <string name="location_provider_disabled">Please turn on %1$s location in the system settings.</string>
-    <string name="location_provider_gps">GPS</string>
-    <string name="location_provider_network">network</string>
-    <string name="location_not_found">Could not get a location. Enter your locator instead.</string>
+    <string name="location_provider_disabled">Please turn on location in the system settings.</string>
+    <string name="location_no_provider">This device cannot give an approximate location. Enter your locator instead.</string>
+    <string name="location_not_found">Could not get a location. Check your network connection, or enter your locator instead.</string>
     <string name="location_permission_needed">Location permission is needed to set your position automatically. You can enter your locator instead.</string>
     <string name="settings_section_keps">Orbital elements (keps)</string>
     <string name="settings_auto_refresh">Update keps automatically every 24 hours</string>
