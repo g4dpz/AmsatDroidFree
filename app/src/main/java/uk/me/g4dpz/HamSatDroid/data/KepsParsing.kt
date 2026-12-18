@@ -7,8 +7,6 @@ import org.json.JSONObject
 import uk.me.g4dpz.HamSatDroid.domain.RejectedRecord
 import uk.me.g4dpz.satellite.OrbitalElements
 import uk.me.g4dpz.satellite.TLE
-import java.time.LocalDate
-import java.time.LocalTime
 
 /** A keps download that is not a satellite list at all (for example a text error message). */
 class InvalidKepsException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -63,7 +61,12 @@ object KepsAutoParser {
 object OmmJsonParser {
 
     const val MAX_RECORDS = 20_000
-    private val EPOCH = Regex("""^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:Z|[+-]00:00)?$""")
+    private val MONTH_DAYS_COMMON = intArrayOf(0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    private val MONTH_START_COMMON = intArrayOf(0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    private val MONTH_START_LEAP = intArrayOf(0, 0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335)
+    private val POW10 = doubleArrayOf(
+        1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    )
 
     @Throws(InvalidKepsException::class)
     fun parse(text: String): ParsedKeps {
@@ -160,21 +163,18 @@ object OmmJsonParser {
             RecordOutcome.Err(parsedCatnum, bestEffortName, e.message ?: "JSON error")
         } catch (e: IllegalArgumentException) {
             RecordOutcome.Err(parsedCatnum, bestEffortName, e.message ?: "Invalid value")
-        } catch (e: java.time.DateTimeException) {
-            RecordOutcome.Err(parsedCatnum, bestEffortName, e.message ?: "Invalid epoch date")
         }
     }
 
     private fun optNonNullString(o: JSONObject, key: String): String {
-        if (!o.has(key) || o.isNull(key)) return ""
-        val raw = o.opt(key) ?: return ""
-        if (raw is JSONObject || raw is JSONArray) return ""
-        return raw.toString().trim()
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL || raw is JSONObject || raw is JSONArray) return ""
+        return (if (raw is String) raw else raw.toString()).trim()
     }
 
     private fun requireNonNullString(o: JSONObject, key: String): String {
-        if (!o.has(key) || o.isNull(key)) throw IllegalArgumentException("Missing mandatory field: $key")
-        val raw = o.get(key)
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL) throw IllegalArgumentException("Missing mandatory field: $key")
         if (raw !is String) throw IllegalArgumentException("Expected string for $key")
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "Blank mandatory field: $key" }
@@ -182,13 +182,14 @@ object OmmJsonParser {
     }
 
     private fun requireDouble(o: JSONObject, key: String): Double {
-        if (!o.has(key) || o.isNull(key)) throw IllegalArgumentException("Missing mandatory field: $key")
-        return parseDoubleValue(o.get(key), key)
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL) throw IllegalArgumentException("Missing mandatory field: $key")
+        return parseDoubleValue(raw, key)
     }
 
     private fun optDouble(o: JSONObject, key: String, default: Double): Double {
-        if (!o.has(key) || o.isNull(key)) return default
-        val raw = o.get(key)
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL) return default
         if (raw is String && raw.isBlank()) return default
         return parseDoubleValue(raw, key)
     }
@@ -201,13 +202,14 @@ object OmmJsonParser {
     }
 
     private fun requireWholeLong(o: JSONObject, key: String): Long {
-        if (!o.has(key) || o.isNull(key)) throw IllegalArgumentException("Missing mandatory field: $key")
-        return parseWholeLongValue(o.get(key), key)
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL) throw IllegalArgumentException("Missing mandatory field: $key")
+        return parseWholeLongValue(raw, key)
     }
 
     private fun optInt(o: JSONObject, key: String, default: Int): Int {
-        if (!o.has(key) || o.isNull(key)) return default
-        val raw = o.get(key)
+        val raw = o.opt(key)
+        if (raw == null || raw === JSONObject.NULL) return default
         if (raw is String && raw.isBlank()) return default
         val value = parseWholeLongValue(raw, key)
         require(value in Int.MIN_VALUE..Int.MAX_VALUE) { "Integer out of range for $key: $value" }
@@ -231,13 +233,77 @@ object OmmJsonParser {
 
     /** Converts an ISO 8601 UTC epoch such as `2026-11-04T00:29:23.112096` to a year and a fractional day of year. */
     internal fun parseEpoch(text: String): Pair<Int, Double> {
-        val m = EPOCH.matchEntire(text.trim()) ?: throw IllegalArgumentException("Bad epoch: $text")
-        val (y, mo, d, h, mi, s) = m.destructured
-        val date = LocalDate.of(y.toInt(), mo.toInt(), d.toInt())
-        val fraction = m.groupValues[7].let { if (it.isEmpty()) 0.0 else it.toDouble() }
-        val time = LocalTime.of(h.toInt(), mi.toInt(), s.toInt())
-        val secondsOfDay = time.toSecondOfDay() + fraction
-        return date.year to (date.dayOfYear + secondsOfDay / 86400.0)
+        var start = 0
+        var end = text.length
+        // The same characters String.trim() strips (Unicode white space as well as controls), without a copy
+        while (start < end && text[start].isWhitespace()) start++
+        while (end > start && text[end - 1].isWhitespace()) end--
+        val len = end - start
+        if (len < 19) throw IllegalArgumentException("Bad epoch: $text")
+        val sep = text[start + 10]
+        if (text[start + 4] != '-' || text[start + 7] != '-' || (sep != 'T' && sep != ' ') ||
+            text[start + 13] != ':' || text[start + 16] != ':'
+        ) {
+            throw IllegalArgumentException("Bad epoch: $text")
+        }
+        val year = parseDigits(text, start, 4)
+        val month = parseDigits(text, start + 5, 2)
+        val day = parseDigits(text, start + 8, 2)
+        val hour = parseDigits(text, start + 11, 2)
+        val minute = parseDigits(text, start + 14, 2)
+        val second = parseDigits(text, start + 17, 2)
+        if (year < 0 || month !in 1..12 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
+            throw IllegalArgumentException("Bad epoch: $text")
+        }
+        val leap = (year and 3) == 0 && (year % 100 != 0 || year % 400 == 0)
+        val maxDay = if (month == 2 && leap) 29 else MONTH_DAYS_COMMON[month]
+        if (day !in 1..maxDay) {
+            throw IllegalArgumentException("Bad epoch: $text")
+        }
+
+        var pos = start + 19
+        var fraction = 0.0
+        if (pos < end && text[pos] == '.') {
+            val dotPos = pos
+            pos++
+            val fracStart = pos
+            var fracValue = 0L
+            while (pos < end) {
+                val c = text[pos]
+                if (c !in '0'..'9') break
+                if (pos - fracStart < 15) {
+                    fracValue = fracValue * 10L + (c - '0')
+                }
+                pos++
+            }
+            val digits = pos - fracStart
+            if (digits == 0) throw IllegalArgumentException("Bad epoch: $text")
+            fraction = if (digits <= 15) {
+                fracValue.toDouble() / POW10[digits]
+            } else {
+                text.substring(dotPos, pos).toDouble()
+            }
+        }
+
+        val rem = end - pos
+        val validSuffix = rem == 0 ||
+            (rem == 1 && text[pos] == 'Z') ||
+            (rem == 6 && (text[pos] == '+' || text[pos] == '-') && text.regionMatches(pos + 1, "00:00", 0, 5))
+        if (!validSuffix) throw IllegalArgumentException("Bad epoch: $text")
+
+        val dayOfYear = (if (leap) MONTH_START_LEAP[month] else MONTH_START_COMMON[month]) + day
+        val secondsOfDay = hour * 3600 + minute * 60 + second + fraction
+        return year to (dayOfYear + secondsOfDay / 86400.0)
+    }
+
+    private fun parseDigits(s: String, offset: Int, count: Int): Int {
+        var acc = 0
+        for (i in 0 until count) {
+            val c = s[offset + i]
+            if (c !in '0'..'9') return -1
+            acc = acc * 10 + (c - '0')
+        }
+        return acc
     }
 }
 

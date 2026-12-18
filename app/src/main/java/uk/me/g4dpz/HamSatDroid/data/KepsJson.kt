@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.data
 
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import uk.me.g4dpz.satellite.OrbitalElements
@@ -29,14 +28,18 @@ object KepsJson {
     private const val SCHEMA = 1
 
     fun encode(keps: StoredKeps): String {
-        val array = JSONArray()
-        for (e in keps.elements) array.put(encodeElement(e))
-        return JSONObject()
-            .put("schema", SCHEMA)
-            .put("source", keps.source)
-            .put("fetchedAtMillis", keps.fetchedAtMillis)
-            .put("elements", array)
-            .toString()
+        val sb = StringBuilder(64 + keps.elements.size * 280)
+        sb.append("{\"schema\":").append(SCHEMA)
+        sb.append(",\"source\":")
+        appendJsonString(sb, keps.source)
+        sb.append(",\"fetchedAtMillis\":").append(keps.fetchedAtMillis)
+        sb.append(",\"elements\":[")
+        for (i in keps.elements.indices) {
+            if (i > 0) sb.append(',')
+            appendElementJson(sb, keps.elements[i])
+        }
+        sb.append("]}")
+        return sb.toString()
     }
 
     /**
@@ -239,25 +242,77 @@ object KepsJson {
         null
     }
 
-    internal fun encodeElement(e: OrbitalElements): JSONObject = JSONObject()
-        .put("name", e.name)
-        .put("catnum", e.catnum)
-        .put("epochYear", e.epochYear)
-        .put("epochDay", e.epochDay)
-        .put("meanMotion", e.meanMotion)
-        .put("eccentricity", e.eccentricity)
-        .put("inclination", e.inclination)
-        .put("raan", e.raan)
-        .put("argPerigee", e.argPerigee)
-        .put("meanAnomaly", e.meanAnomaly)
-        .put("bstar", e.bstar)
-        .put("meanMotionDot", e.meanMotionDot)
-        .put("meanMotionDdot", e.meanMotionDdot)
-        .put("elementSetNo", e.elementSetNo)
-        .put("revAtEpoch", e.revAtEpoch)
-        .put("objectId", e.objectId)
-        .put("ephemerisType", e.ephemerisType)
-        .put("classificationType", e.classificationType)
+    private val HEX_DIGITS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+
+    internal fun appendJsonString(sb: StringBuilder, value: String) {
+        sb.append('"')
+        for (i in value.indices) {
+            val c = value[i]
+            when {
+                c == '"' -> sb.append("\\\"")
+                c == '\\' -> sb.append("\\\\")
+                c == '\b' -> sb.append("\\b")
+                c == '\u000C' -> sb.append("\\f")
+                c == '\n' -> sb.append("\\n")
+                c == '\r' -> sb.append("\\r")
+                c == '\t' -> sb.append("\\t")
+                c < ' ' -> {
+                    val code = c.code
+                    sb.append("\\u00").append(HEX_DIGITS[code ushr 4]).append(HEX_DIGITS[code and 0xF])
+                }
+                else -> sb.append(c)
+            }
+        }
+        sb.append('"')
+    }
+
+    internal fun appendNullableJsonString(sb: StringBuilder, value: String?) {
+        if (value == null) sb.append("null") else appendJsonString(sb, value)
+    }
+
+    internal fun appendNullableLong(sb: StringBuilder, value: Long?) {
+        if (value == null) sb.append("null") else sb.append(value)
+    }
+
+    internal fun appendFiniteDouble(sb: StringBuilder, value: Double) {
+        if (!value.isFinite()) throw JSONException("Forbidden numeric value: $value")
+        sb.append(value)
+    }
+
+    internal fun appendElementJson(sb: StringBuilder, e: OrbitalElements) {
+        sb.append("{\"name\":")
+        appendJsonString(sb, e.name)
+        sb.append(",\"catnum\":").append(e.catnum)
+        sb.append(",\"epochYear\":").append(e.epochYear)
+        sb.append(",\"epochDay\":")
+        appendFiniteDouble(sb, e.epochDay)
+        sb.append(",\"meanMotion\":")
+        appendFiniteDouble(sb, e.meanMotion)
+        sb.append(",\"eccentricity\":")
+        appendFiniteDouble(sb, e.eccentricity)
+        sb.append(",\"inclination\":")
+        appendFiniteDouble(sb, e.inclination)
+        sb.append(",\"raan\":")
+        appendFiniteDouble(sb, e.raan)
+        sb.append(",\"argPerigee\":")
+        appendFiniteDouble(sb, e.argPerigee)
+        sb.append(",\"meanAnomaly\":")
+        appendFiniteDouble(sb, e.meanAnomaly)
+        sb.append(",\"bstar\":")
+        appendFiniteDouble(sb, e.bstar)
+        sb.append(",\"meanMotionDot\":")
+        appendFiniteDouble(sb, e.meanMotionDot)
+        sb.append(",\"meanMotionDdot\":")
+        appendFiniteDouble(sb, e.meanMotionDdot)
+        sb.append(",\"elementSetNo\":").append(e.elementSetNo)
+        sb.append(",\"revAtEpoch\":").append(e.revAtEpoch)
+        sb.append(",\"objectId\":")
+        appendJsonString(sb, e.objectId)
+        sb.append(",\"ephemerisType\":").append(e.ephemerisType)
+        sb.append(",\"classificationType\":")
+        appendJsonString(sb, e.classificationType)
+        sb.append('}')
+    }
 
     internal fun decodeElement(o: JSONObject): OrbitalElements? = try {
         OrbitalElements(

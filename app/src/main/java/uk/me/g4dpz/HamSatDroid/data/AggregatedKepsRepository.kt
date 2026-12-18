@@ -14,6 +14,7 @@ import uk.me.g4dpz.satellite.TLE
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /** Snapshot of multi-provider configuration read by [AggregatedKepsRepository] on each refresh or re-aggregation. */
 data class AggregationConfig(
@@ -41,6 +42,17 @@ sealed interface MultiProviderRefreshResult {
         val catalogue: AggregatedCatalogue,
         val providerResults: List<ProviderRefreshSummary>,
         val anyProviderFailed: Boolean,
+        /**
+         * Monotonic aggregate write version captured inside `REFRESH_LOCK` when this catalogue was published. Required:
+         * it decides whether the result can be shown as it is or the file must be read again, so leaving it out would
+         * silently take the wrong path.
+         */
+        val aggregateVersion: Long,
+        /**
+         * The aggregate file's modification time, read inside `REFRESH_LOCK` straight after it was written, so it
+         * belongs to this catalogue and not to a later write by another refresh. Null if there is no file.
+         */
+        val aggregateModifiedMillis: Long?,
     ) : MultiProviderRefreshResult
 
     /**
@@ -83,10 +95,29 @@ class AggregatedKepsRepository(
      * [AggregatedCatalogue] rather than `null` so callers preserve the empty state instead of falling back to expired
      * legacy or bundled elements.
      */
+    /** Monotonic version bumped inside [REFRESH_LOCK] on every persisted aggregate write or delete. */
+    fun aggregateVersion(): Long = AGGREGATE_VERSION.get()
+
+    /**
+     * Runs [onCurrent] if [expected] is still the aggregate version, otherwise [onSuperseded], with aggregate writes
+     * held off for the duration. A write holds `WRITE_LOCK` from replacing (or deleting) the file to bumping the
+     * version, so the check and what follows cannot be split by one. That lock is held for the file operation only,
+     * not for a download, so this does not wait for a refresh in flight. Keep [onCurrent] short.
+     */
+    internal fun <T> ifVersionIs(expected: Long, onCurrent: () -> T, onSuperseded: () -> T): T =
+        synchronized(WRITE_LOCK) { if (AGGREGATE_VERSION.get() == expected) onCurrent() else onSuperseded() }
+
+    /** A test seam: called inside the write lock after the file operation and before the version bump. */
+    @Volatile
+    internal var beforeVersionBump: (() -> Unit)? = null
+
     fun loadCatalogue(): AggregatedCatalogue? {
         val text = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE) ?: return null
         val stored = AggregatedKepsStore.decodeAggregate(text) ?: return null
-        val now = clock()
+        return filterActive(stored, clock())
+    }
+
+    private fun filterActive(stored: AggregatedCatalogue, now: Long): AggregatedCatalogue {
         val active = stored.satellites.filterNot {
             OrbitalDecay.isObviouslyDeorbited(it.elements, now) || OrbitalElementValidator.isExpired(it.elements, now)
         }
@@ -119,6 +150,15 @@ class AggregatedKepsRepository(
         }
     }
 
+    /** A catalogue with the version and file modification time captured with it, inside `REFRESH_LOCK`. */
+    internal data class Reaggregated(val catalogue: AggregatedCatalogue?, val version: Long, val modifiedMillis: Long?)
+
+    /**
+     * [catalogue] as a reload would show it now: elements that have expired or decayed since it was built (a slow
+     * refresh can cross the 30-day line while it runs) are left out, with a clock read at this moment.
+     */
+    fun activeNow(catalogue: AggregatedCatalogue): AggregatedCatalogue = filterActive(catalogue, clock())
+
     /** Timestamp of the persisted aggregate catalogue file, or null if none exists yet. */
     fun lastModifiedMillis(): Long? = files.lastModified(AggregatedKepsStore.AGGREGATE_FILE)
 
@@ -127,11 +167,22 @@ class AggregatedKepsRepository(
         files.readTextOrNull(AggregatedKepsStore.providerFileName(providerId))
             ?.let(AggregatedKepsStore::decodeProviderCache)
 
-    /** Reads all available provider caches keyed by provider ID (for Diagnostics). */
+    /** Reads all available provider caches keyed by provider ID, with their elements (for Diagnostics). */
     fun loadProviderCaches(): Map<String, ProviderCache> {
         val result = LinkedHashMap<String, ProviderCache>()
         for (provider in providers()) {
             loadProviderCache(provider.config.id)?.let { result[provider.config.id] = it }
+        }
+        return result
+    }
+
+    /** What each provider's cache says about its last fetch, without the elements; keyed by provider ID. */
+    fun loadProviderMetadata(): Map<String, ProviderCacheMetadata> {
+        val result = LinkedHashMap<String, ProviderCacheMetadata>()
+        for (provider in providers()) {
+            files.readTextOrNull(AggregatedKepsStore.providerFileName(provider.config.id))
+                ?.let(AggregatedKepsStore::decodeProviderCacheMetadata)
+                ?.let { result[provider.config.id] = it }
         }
         return result
     }
@@ -145,39 +196,52 @@ class AggregatedKepsRepository(
      * all decayed or expired, an empty aggregate is persisted and returned so callers preserve the exhausted state
      * rather than falling back to bundled 2010 elements.
      */
-    fun reaggregate(allowEpochRegression: Boolean = true): AggregatedCatalogue? = synchronized(REFRESH_LOCK) {
-        val cfg = config()
-        val now = clock()
-        val caches = cfg.enabledProviderIds.associateWith { id -> loadProviderCache(id) }
-        val anyEnabledHasStoredCache = caches.values.any { it != null && it.elements.isNotEmpty() }
-        if (!anyEnabledHasStoredCache) {
-            files.delete(AggregatedKepsStore.AGGREGATE_FILE)
-            return@synchronized null
-        }
-        val snapshots = cfg.enabledProviderIds.map { id ->
-            val elements = caches[id]?.elements.orEmpty()
-                .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
-            ProviderSnapshot(
-                providerId = id,
-                elements = elements,
-                refreshedSuccessfully = false,
+    fun reaggregate(allowEpochRegression: Boolean = true): AggregatedCatalogue? =
+        reaggregateWithVersion(allowEpochRegression).catalogue
+
+    /**
+     * Same as [reaggregate], also returning the [aggregateVersion] captured before releasing [REFRESH_LOCK] so callers
+     * can avoid stale out-of-order UI publication without re-reading the file from disk on the uncontended path.
+     */
+    internal fun reaggregateWithVersion(allowEpochRegression: Boolean = true): Reaggregated =
+        synchronized(REFRESH_LOCK) {
+            val cfg = config()
+            val now = clock()
+            val caches = cfg.enabledProviderIds.associateWith { id -> loadProviderCache(id) }
+            val anyEnabledHasStoredCache = caches.values.any { it != null && it.elements.isNotEmpty() }
+            if (!anyEnabledHasStoredCache) {
+                val version = synchronized(WRITE_LOCK) {
+                    files.delete(AggregatedKepsStore.AGGREGATE_FILE)
+                    beforeVersionBump?.invoke()
+                    AGGREGATE_VERSION.incrementAndGet()
+                }
+                return@synchronized Reaggregated(null, version, null)
+            }
+            val snapshots = cfg.enabledProviderIds.map { id ->
+                val elements = caches[id]?.elements.orEmpty()
+                    .filterNot { OrbitalDecay.isObviouslyDeorbited(it, now) || OrbitalElementValidator.isExpired(it, now) }
+                ProviderSnapshot(
+                    providerId = id,
+                    elements = elements,
+                    refreshedSuccessfully = false,
+                )
+            }
+            val previous = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE)
+                ?.let(AggregatedKepsStore::decodeAggregate)
+            val aggregated = CatalogueAggregator.aggregate(
+                snapshots = snapshots,
+                providerPriority = cfg.providerPriority,
+                strategy = cfg.strategy,
+                nowMillis = now,
+                previousCatalogue = previous,
+                allowEpochRegression = allowEpochRegression,
+                staleAfterDays = cfg.staleAfterDays,
+                preferredNameLookup = preferredNameLookup,
             )
+            val writeError = writeAggregate(aggregated)
+            val result = if (writeError == null) aggregated else previous?.let { filterActive(it, now) }
+            Reaggregated(result, AGGREGATE_VERSION.get(), files.lastModified(AggregatedKepsStore.AGGREGATE_FILE))
         }
-        val previous = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE)
-            ?.let(AggregatedKepsStore::decodeAggregate)
-        val aggregated = CatalogueAggregator.aggregate(
-            snapshots = snapshots,
-            providerPriority = cfg.providerPriority,
-            strategy = cfg.strategy,
-            nowMillis = now,
-            previousCatalogue = previous,
-            allowEpochRegression = allowEpochRegression,
-            staleAfterDays = cfg.staleAfterDays,
-            preferredNameLookup = preferredNameLookup,
-        )
-        val writeError = writeAggregate(aggregated)
-        if (writeError == null) aggregated else previous
-    }
 
     /**
      * Concurrently refreshes all enabled providers, updates each provider's independent cache atomically, and publishes
@@ -424,6 +488,8 @@ class AggregatedKepsRepository(
             catalogue = aggregated,
             providerResults = summaries,
             anyProviderFailed = anyFailed,
+            aggregateVersion = AGGREGATE_VERSION.get(),
+            aggregateModifiedMillis = files.lastModified(AggregatedKepsStore.AGGREGATE_FILE),
         )
     }
 
@@ -526,10 +592,12 @@ class AggregatedKepsRepository(
     }
 
     private fun writeAggregate(catalogue: AggregatedCatalogue): IOException? = try {
-        files.writeTextAtomic(
-            AggregatedKepsStore.AGGREGATE_FILE,
-            AggregatedKepsStore.encodeAggregate(catalogue),
-        )
+        val text = AggregatedKepsStore.encodeAggregate(catalogue)
+        synchronized(WRITE_LOCK) {
+            files.writeTextAtomic(AggregatedKepsStore.AGGREGATE_FILE, text)
+            beforeVersionBump?.invoke()
+            AGGREGATE_VERSION.incrementAndGet()
+        }
         null
     } catch (e: IOException) {
         // Leave previous persisted aggregate intact on disk and let the caller report the failure.
@@ -539,5 +607,9 @@ class AggregatedKepsRepository(
     companion object {
         /** Prevents overlapping scheduled and manual multi-provider updates (FR-035). */
         private val REFRESH_LOCK = Any()
+        /** Monotonic counter bumped inside [WRITE_LOCK] (and so [REFRESH_LOCK]) whenever `keps_aggregate.json` is written or deleted. */
+        private val AGGREGATE_VERSION = AtomicLong(0L)
+        /** Held only from an aggregate file write or delete to the version bump, never across a download. */
+        private val WRITE_LOCK = Any()
     }
 }

@@ -548,19 +548,6 @@ private fun PassesControls(
             }
         }
         val rangeLabels = stringArrayResource(R.array.Times)
-        val satellitePicker: @Composable (Modifier) -> Unit = { pickerModifier ->
-            DropdownField(
-                label = stringResource(R.string.passes_satellite_label),
-                options = SatelliteChoice.offered(state.satellites, choice.chosen, state.selectedCatnum),
-                selected = state.selectedSatellite,
-                optionLabel = { it.name },
-                onSelected = { viewModel.selectSatellite(it.catnum) },
-                modifier = pickerModifier,
-                enabled = !state.loading,
-                footerLabel = stringResource(R.string.picker_choose_satellites),
-                onFooter = choice.onChoose,
-            )
-        }
         val rangePicker: @Composable (Modifier) -> Unit = { pickerModifier ->
             DropdownField(
                 label = stringResource(R.string.passes_range_label),
@@ -612,6 +599,22 @@ private fun PassesControls(
                 }
             }
         } else {
+            val offeredSatellites = remember(state.satellites, choice.chosen, state.selectedCatnum) {
+                SatelliteChoice.offered(state.satellites, choice.chosen, state.selectedCatnum)
+            }
+            val satellitePicker: @Composable (Modifier) -> Unit = { pickerModifier ->
+                DropdownField(
+                    label = stringResource(R.string.passes_satellite_label),
+                    options = offeredSatellites,
+                    selected = state.selectedSatellite,
+                    optionLabel = { it.name },
+                    onSelected = { viewModel.selectSatellite(it.catnum) },
+                    modifier = pickerModifier,
+                    enabled = !state.loading,
+                    footerLabel = stringResource(R.string.picker_choose_satellites),
+                    onFooter = choice.onChoose,
+                )
+            }
             if (stackPickers) {
                 satellitePicker(Modifier.fillMaxWidth())
                 rangePicker(Modifier.fillMaxWidth())

@@ -73,4 +73,33 @@ class ShownPassesComposeTest {
         assertEquals(listOf(high), shown!!.active)
         assertEquals(listOf(high), shown!!.visible)
     }
+
+    @Test
+    fun outOfOrderEndsSubMillisecondBoundaryAndBackwardClockAreHandled() {
+        // Longer pass starts first, shorter pass ends first (typical in My satellites mode).
+        val longPass = pass(1, startMin = 0, minutes = 30)
+        val shortPass = pass(2, startMin = 5, minutes = 10)
+        val subMsPass = shortPass.copy(catnum = 3, end = shortPass.end.plusNanos(500_000))
+        val all = listOf(longPass, shortPass, subMsPass)
+        val ticker = mutableLongStateOf(t0.toEpochMilli())
+        var shown: ShownPasses? = null
+        compose.setContent { shown = rememberShownPasses(all, 0, null, ticker) }
+        compose.waitForIdle()
+        assertEquals(all, shown!!.active)
+
+        // At shortPass.end: shortPass ends, while subMsPass (0.5 ms later) and longPass remain active.
+        ticker.longValue = shortPass.end.toEpochMilli()
+        compose.waitForIdle()
+        assertEquals(listOf(longPass, subMsPass), shown!!.active)
+
+        // 1 ms later: subMsPass has now ended too; only longPass remains.
+        ticker.longValue = shortPass.end.toEpochMilli() + 1L
+        compose.waitForIdle()
+        assertEquals(listOf(longPass), shown!!.active)
+
+        // Backward clock jump restores passes whose end is again in the future.
+        ticker.longValue = t0.toEpochMilli()
+        compose.waitForIdle()
+        assertEquals(all, shown!!.active)
+    }
 }

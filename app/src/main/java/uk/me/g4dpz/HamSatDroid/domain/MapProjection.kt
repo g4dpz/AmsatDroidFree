@@ -78,6 +78,9 @@ object MapProjection {
      *
      * The original decided "jump" as more than 180 units whatever the map's width, which only suited a map 360 units
      * wide; here a jump is more than half the map's width, the same thing at every size.
+     *
+     * The app draws with [tracePolylinesFlat]; this stays, unused by the app, as the plain version the flat path is
+     * checked against in `MapProjectionTest`. Do not "optimise" it.
      */
     fun polylines(
         points: List<GeoPoint>,
@@ -101,6 +104,51 @@ object MapProjection {
         }
         if (current.size >= 2) lines.add(current.toFloatArray())
         return lines
+    }
+
+    /**
+     * Streams the same move/line sequence as [polylines] without allocating intermediate float lists or arrays.
+     */
+    inline fun tracePolylines(
+        points: List<GeoPoint>,
+        mapWidth: Double,
+        mapHeight: Double,
+        centreDeg: Double = 0.0,
+        onMove: (Float, Float) -> Unit,
+        onLine: (Float, Float) -> Unit,
+    ) {
+        val halfWidth = mapWidth / 2.0
+        var oldX = 0f
+        for (i in points.indices) {
+            val p = points[i]
+            val px = x(p.longitudeDeg, mapWidth, centreDeg).toFloat()
+            val py = y(p.latitudeDeg, mapHeight).roundToInt().toFloat()
+            if (i == 0 || abs(px - oldX) > halfWidth) onMove(px, py) else onLine(px, py)
+            oldX = px
+        }
+    }
+
+    /**
+     * Streams move/line operations from a flat `[lat0, lon0, lat1, lon1, ...]` array (such as `SatPos.rangeCircleFlat()`)
+     * directly into a Canvas [Path] without allocating per-point `GeoPoint` or polyline arrays.
+     */
+    inline fun tracePolylinesFlat(
+        latLonDeg: DoubleArray,
+        mapWidth: Double,
+        mapHeight: Double,
+        centreDeg: Double = 0.0,
+        onMove: (Float, Float) -> Unit,
+        onLine: (Float, Float) -> Unit,
+    ) {
+        val halfWidth = mapWidth / 2.0
+        var oldX = 0f
+        val count = latLonDeg.size / 2
+        for (i in 0 until count) {
+            val px = x(latLonDeg[2 * i + 1], mapWidth, centreDeg).toFloat()
+            val py = y(latLonDeg[2 * i], mapHeight).roundToInt().toFloat()
+            if (i == 0 || abs(px - oldX) > halfWidth) onMove(px, py) else onLine(px, py)
+            oldX = px
+        }
     }
 
     /**
@@ -184,6 +232,13 @@ object MapProjection {
         return GeoPoint(Math.toDegrees(pos.latitude), Math.toDegrees(pos.longitude))
     }
 
-    /** The edge of the area from which the satellite can be seen, from `SatPos.rangeCircle` (rows of lat, lon in degrees). */
+    /**
+     * The edge of the area from which the satellite can be seen, from `SatPos.rangeCircle` (rows of lat, lon in degrees).
+     *
+     * The app draws with [tracePolylinesFlat] and `SatPos.rangeCircleFlat()`, which build no objects per point. This and
+     * [polylines] stay, unused by the app, as the plain version that `MapProjectionTest` checks the flat path against
+     * point for point (the projection and the indexing; the footprint's own maths is pinned by `RangeCircleGoldenTest`).
+     * Do not "optimise" them: that would remove that check.
+     */
     fun footprint(rangeCircle: Array<DoubleArray>): List<GeoPoint> = rangeCircle.map { GeoPoint(it[0], it[1]) }
 }

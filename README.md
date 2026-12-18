@@ -64,7 +64,7 @@ map with the satellite ground track, home marker and coverage footprint.*
 
 *The All satellites overview: everything above the horizon now (with live
 azimuth, elevation and time-to-LOS) and the upcoming passes, calculated in
-parallel across the whole catalogue, with window and minimum-elevation
+parallel across your chosen satellites, with window and minimum-elevation
 filters.*
 
 <p align="center">
@@ -73,7 +73,8 @@ filters.*
 
 *Settings: locator-first home location, automatic keps updates and source, the
 theme picker, automatic red night mode, keep-screen-on and the aiming axis.
-(The exact coordinates are redacted in this screenshot.)*
+(The exact coordinates are redacted in this screenshot, which is from before
+the orbital element sources and the diagnostics screen were added.)*
 
 <p align="center">
   <img src="docs/screenshots/aim-compass.png" alt="AmsatDroid sky screen with the compass-rotated chart and Aim mode: plain instructions like 'Turn right 139 degrees, raise 5 degrees', the pointing and satellite bearings, compass accuracy and a magnet warning. Coordinates redacted." width="360">
@@ -102,7 +103,7 @@ warning. (The exact coordinates are redacted.)*
 - **Sky view** of the selected pass, with the live satellite position.
 - **Ground-track map** with footprint, updated each second, optionally centred on your home longitude.
 - **Doppler-corrected frequencies** from the OscarWatch transponder database
-  (see [Satellite frequencies](#satellite-frequencies)): pick a transponder
+  (see [Satellite frequencies](#satellite-frequencies--the-oscarwatch-transponder-database)): pick a transponder
   mode and see the downlink to tune and the uplink to transmit, corrected in
   real time, including inverting (REV) transponders and FM CTCSS tones.
 - **Pass alerts** with a system countdown notification, optional spoken
@@ -197,11 +198,12 @@ device.
 ## Project layout
 
 ```
-app/src/main/java/uk/me/g4dpz/HamSatDroid/   app code (UI, data, domain, alerts, widget)
+app/src/main/java/uk/me/g4dpz/HamSatDroid/   app code (UI, data, domain, aim, alerts, keps, location, night, utils, widget)
 app/src/main/java/uk/me/g4dpz/satellite/      SGP4/SDP4 orbit-prediction library
 app/src/test/                                 JVM unit tests and recorded test data
-app/src/main/res/raw/                          bundled keps and transponder database
-.kiro/specs/satellite-companion-features/      requirements, design and task plan
+app/src/main/res/raw/                         bundled keps and transponder database
+.kiro/specs/                                  feature requirements, design and task plans
+docs/requirements/                            orbital element aggregation specification
 ```
 
 ## Credits
@@ -232,5 +234,5 @@ Copyright © 2004–2010 David A. B. Johnson, G4DPZ) is **GPL-2.0-or-later**; th
 GPL-3.0. Those files keep their original predict4java licence header.
 
 The bundled OscarWatch transponder database is a separate work under its own
-MIT licence (see [Satellite frequencies](#satellite-frequencies) and
+MIT licence (see [Satellite frequencies](#satellite-frequencies--the-oscarwatch-transponder-database) and
 [Credits](#credits)); its copyright notice is retained.

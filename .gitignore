@@ -21,3 +21,7 @@ keystore.properties
 /gp_testing
 .agents/
 graphify-out/
+# Owner's local documents: never committed (the live privacy policy is the wiki page)
+/docs/AmsatDroidFree.code-workspace
+/docs/PRIVACY_POLICY_DRAFT.md
+/docs/feature-matrix.md

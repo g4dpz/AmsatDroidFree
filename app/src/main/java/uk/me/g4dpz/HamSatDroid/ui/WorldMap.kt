@@ -40,13 +40,13 @@ private const val WORLD_PICTURE_WIDTH = 1280f
  * bright and dashed (see [ChartColors.RedNight]).
  *
  * Static layers (the ground track path, map pieces, home position, strokes) are built when the track, size, centre or
- * colours change. [footprint] and [satellite] are read at draw time so 1-second position updates redraw without
+ * colours change. [footprintLatLon] and [satellite] are read at draw time so 1-second position updates redraw without
  * recomposing or rebuilding the track path.
  */
 @Composable
 fun WorldMap(
     track: List<GeoPoint>?,
-    footprint: () -> List<GeoPoint>?,
+    footprintLatLon: () -> DoubleArray?,
     satellite: () -> GeoPoint?,
     home: GeoPoint?,
     modifier: Modifier = Modifier,
@@ -70,19 +70,29 @@ fun WorldMap(
                 val strokeWidth = 2f * density
                 val iconScale = max(w / WORLD_PICTURE_WIDTH, density * 0.75f)
 
-                fun fillPath(path: Path, points: List<GeoPoint>?) {
+                fun fillTrackPath(path: Path, points: List<GeoPoint>?) {
                     path.rewind()
                     if (points != null) {
-                        for (line in MapProjection.polylines(points, wD, hD, centreLongitudeDeg)) {
-                            path.moveTo(line[0], line[1])
-                            for (i in 1 until line.size / 2) path.lineTo(line[2 * i], line[2 * i + 1])
-                        }
+                        MapProjection.tracePolylines(
+                            points, wD, hD, centreLongitudeDeg,
+                            onMove = path::moveTo, onLine = path::lineTo,
+                        )
                     }
                 }
 
-                val trackPath = Path().also { fillPath(it, track) }
+                fun fillFootprintPath(path: Path, latLonDeg: DoubleArray?) {
+                    path.rewind()
+                    if (latLonDeg != null) {
+                        MapProjection.tracePolylinesFlat(
+                            latLonDeg, wD, hD, centreLongitudeDeg,
+                            onMove = path::moveTo, onLine = path::lineTo,
+                        )
+                    }
+                }
+
+                val trackPath = Path().also { fillTrackPath(it, track) }
                 val footprintPath = Path()
-                var lastFootprint: List<GeoPoint>? = null
+                var lastFootprint: DoubleArray? = null
                 val homeAt = home?.let {
                     Pair(
                         MapProjection.x(it.longitudeDeg, wD, centreLongitudeDeg),
@@ -120,10 +130,10 @@ fun WorldMap(
                 }
 
                 onDrawBehind {
-                    val currentFootprint = footprint()
+                    val currentFootprint = footprintLatLon()
                     if (currentFootprint !== lastFootprint) {
                         lastFootprint = currentFootprint
-                        fillPath(footprintPath, currentFootprint)
+                        fillFootprintPath(footprintPath, currentFootprint)
                     }
                     for (piece in pieces) {
                         drawImage(

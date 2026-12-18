@@ -328,4 +328,58 @@ class MapProjectionTest {
             back.map { it.point },
         )
     }
+
+    @Test
+    fun tracePolylinesAndFlatRangeCircleMatchBoxedPolylines() {
+        val sat = SatelliteFactory.createSatellite(tle)
+        val station = GroundStationPosition(52.0, -1.0, 0.0)
+        val pos = sat.getPosition(station, java.util.Date.from(start))
+        val boxedFootprint = MapProjection.footprint(pos.rangeCircle)
+        val flatFootprint = pos.rangeCircleFlat()
+        assertEquals(720, flatFootprint.size)
+
+        for (centre in listOf(0.0, sydney, -122.4)) {
+            val expected = opsOf(MapProjection.polylines(boxedFootprint, 1000.0, 500.0, centre))
+            val fromPoints = ArrayList<Op>()
+            MapProjection.tracePolylines(
+                boxedFootprint, 1000.0, 500.0, centre,
+                onMove = { x, y -> fromPoints.add(Op.Move(x, y)) },
+                onLine = { x, y -> fromPoints.add(Op.Line(x, y)) },
+            )
+            assertEquals("tracePolylines centre=$centre", expected, fromPoints)
+
+            val fromFlat = ArrayList<Op>()
+            MapProjection.tracePolylinesFlat(
+                flatFootprint, 1000.0, 500.0, centre,
+                onMove = { x, y -> fromFlat.add(Op.Move(x, y)) },
+                onLine = { x, y -> fromFlat.add(Op.Line(x, y)) },
+            )
+            assertEquals("tracePolylinesFlat centre=$centre", expected, fromFlat)
+        }
+
+        // Edge cases: empty, single point, odd-length flat array, and polar footprint crossing North Pole
+        val emptyOps = ArrayList<Op>()
+        MapProjection.tracePolylines(emptyList(), 1000.0, 500.0, onMove = { x, y -> emptyOps.add(Op.Move(x, y)) }, onLine = { x, y -> emptyOps.add(Op.Line(x, y)) })
+        MapProjection.tracePolylinesFlat(DoubleArray(0), 1000.0, 500.0, onMove = { x, y -> emptyOps.add(Op.Move(x, y)) }, onLine = { x, y -> emptyOps.add(Op.Line(x, y)) })
+        assertTrue(emptyOps.isEmpty())
+
+        val singleOps = ArrayList<Op>()
+        MapProjection.tracePolylinesFlat(doubleArrayOf(51.5, -1.0, 99.0), 1000.0, 500.0, onMove = { x, y -> singleOps.add(Op.Move(x, y)) }, onLine = { x, y -> singleOps.add(Op.Line(x, y)) })
+        assertEquals(1, singleOps.size)
+        assertTrue(singleOps[0] is Op.Move)
+
+        val polarPos = uk.me.g4dpz.satellite.SatPos().apply {
+            latitude = Math.toRadians(85.0)
+            longitude = Math.toRadians(20.0)
+            altitude = 1200.0
+        }
+        val expectedPolar = opsOf(MapProjection.polylines(MapProjection.footprint(polarPos.rangeCircle), 1000.0, 500.0, sydney))
+        val actualPolar = ArrayList<Op>()
+        MapProjection.tracePolylinesFlat(
+            polarPos.rangeCircleFlat(), 1000.0, 500.0, sydney,
+            onMove = { x, y -> actualPolar.add(Op.Move(x, y)) },
+            onLine = { x, y -> actualPolar.add(Op.Line(x, y)) },
+        )
+        assertEquals(expectedPolar, actualPolar)
+    }
 }

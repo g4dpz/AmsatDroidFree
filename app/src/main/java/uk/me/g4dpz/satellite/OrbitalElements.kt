@@ -44,10 +44,14 @@ data class OrbitalElements(
 ) {
     /** UTC epoch timestamp in milliseconds since 1970-01-01T00:00:00Z. */
     fun epochMillis(): Long {
-        val startOfYear = LocalDate.of(epochYear, 1, 1)
-            .atStartOfDay()
-            .toInstant(ZoneOffset.UTC)
-            .toEpochMilli()
+        val startOfYear = if (epochYear in MIN_EPOCH_YEAR..MAX_EPOCH_YEAR) {
+            YEAR_START_MILLIS[epochYear - MIN_EPOCH_YEAR]
+        } else {
+            LocalDate.of(epochYear, 1, 1)
+                .atStartOfDay()
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+        }
         return startOfYear + ((epochDay - 1.0) * MILLIS_PER_DAY).roundToLong()
     }
 
@@ -56,8 +60,8 @@ data class OrbitalElements(
      */
     fun validate() {
         require(catnum in 1..MAX_CATNUM) { "Catalogue number out of supported range (1..$MAX_CATNUM): $catnum" }
-        require(epochYear in 1957..2056) { "Epoch year out of range: $epochYear" }
-        val maxDayExclusive = LocalDate.of(epochYear, 1, 1).lengthOfYear() + 1.0
+        require(epochYear in MIN_EPOCH_YEAR..MAX_EPOCH_YEAR) { "Epoch year out of range: $epochYear" }
+        val maxDayExclusive = (if (isLeapYear(epochYear)) 366 else 365) + 1.0
         require(epochDay.isFinite() && epochDay >= 1.0 && epochDay < maxDayExclusive) {
             "Epoch day out of range for $epochYear: $epochDay"
         }
@@ -78,7 +82,18 @@ data class OrbitalElements(
     companion object {
         /** Maximum supported NORAD catalogue number (nine decimal digits). */
         const val MAX_CATNUM = 999_999_999
+        private const val MIN_EPOCH_YEAR = 1957
+        private const val MAX_EPOCH_YEAR = 2056
         private const val MILLIS_PER_DAY = 86_400_000.0
+        private val YEAR_START_MILLIS = LongArray(MAX_EPOCH_YEAR - MIN_EPOCH_YEAR + 1) { i ->
+            LocalDate.of(MIN_EPOCH_YEAR + i, 1, 1)
+                .atStartOfDay()
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+        }
+
+        private fun isLeapYear(year: Int): Boolean =
+            (year and 3) == 0 && (year % 100 != 0 || year % 400 == 0)
 
         /** Converts a parsed [TLE] back to elements, keeping every value the prediction code uses. */
         @JvmStatic

@@ -414,4 +414,81 @@ class KepsParsingTest {
         // guards the assumption used above: 1e-8 day is under a millisecond
         assertTrue(abs(1e-8 * 86400.0) < 0.001)
     }
+
+    @Test
+    fun epochMillisTableMatchesJavaTimeAcrossFullYearRange() {
+        val base = sample.elements.first()
+        for (year in 1957..2056) {
+            val expectedStart = java.time.LocalDate.of(year, 1, 1)
+                .atStartOfDay()
+                .toInstant(java.time.ZoneOffset.UTC)
+                .toEpochMilli()
+            assertEquals("year $year day 1.0", expectedStart, base.copy(epochYear = year, epochDay = 1.0).epochMillis())
+            val expectedHalf = expectedStart + 43_200_000L
+            assertEquals("year $year day 1.5", expectedHalf, base.copy(epochYear = year, epochDay = 1.5).epochMillis())
+        }
+        // Leap vs non-leap day-of-year boundary in validate() and out-of-range epochMillis() fallback
+        base.copy(epochYear = 2028, epochDay = 366.999).validate()
+        for (outsideYear in listOf(1956, 2057)) {
+            val expected = java.time.LocalDate.of(outsideYear, 1, 1)
+                .atStartOfDay()
+                .toInstant(java.time.ZoneOffset.UTC)
+                .toEpochMilli()
+            assertEquals(expected, base.copy(epochYear = outsideYear, epochDay = 1.0).epochMillis())
+        }
+        try {
+            base.copy(epochYear = 2026, epochDay = 366.0).validate()
+            fail("non-leap year day 366 must be rejected")
+        } catch (expected: IllegalArgumentException) {
+            // fine
+        }
+    }
+
+    @Test
+    fun parseEpochHandlesFormatsAndRejectsInvalidCalendarDates() {
+        // Space separator, UTC suffixes, trimming, leap days (including 400-year rule), and >15-digit fractional seconds
+        val base = OmmJsonParser.parseEpoch("2026-11-04T00:29:23.112096")
+        assertEquals(base, OmmJsonParser.parseEpoch("  2026-11-04 00:29:23.112096Z  "))
+        assertEquals(base, OmmJsonParser.parseEpoch("2026-11-04T00:29:23.112096+00:00"))
+        assertEquals(base, OmmJsonParser.parseEpoch("2026-11-04T00:29:23.112096-00:00"))
+        assertEquals(2024 to 60.0, OmmJsonParser.parseEpoch("2024-02-29T00:00:00"))
+        assertEquals(2000 to 60.0, OmmJsonParser.parseEpoch("2000-02-29T00:00:00"))
+        val highPrec = OmmJsonParser.parseEpoch("2026-11-04T00:29:23.1120960000000000001")
+        assertEquals(base.first, highPrec.first)
+        assertEquals(base.second, highPrec.second, 1e-12)
+
+        for (bad in listOf(
+            "2026-02-29T00:00:00",
+            "1900-02-29T00:00:00",
+            "2100-02-29T00:00:00",
+            "2026-04-31T00:00:00",
+            "2026-13-01T00:00:00",
+            "2026-01-01T24:00:00",
+            "2026-01-01T00:60:00",
+            "2026-01-01T00:00:60",
+            "2026-01-01T00:00:00.",
+            "2026-01-01T00:00:00z",
+            "2026-01-01\t00:00:00",
+            "2026-01-01T00:00:00+01:00",
+            "2026-01-01T00:00:00Zextra",
+            "2026-01-01",
+            "٢٠٢٦-01-01T00:00:00",
+        )) {
+            try {
+                OmmJsonParser.parseEpoch(bad)
+                fail("expected IllegalArgumentException for $bad")
+            } catch (expected: IllegalArgumentException) {
+                // fine
+            }
+        }
+    }
+
+    @Test
+    fun anEpochPaddedWithUnicodeSpacesParsesAsItDidBeforeTheRewrite() {
+        // String.trim() stripped Unicode white space as well as controls; the allocation-free trim must too
+        val plain = OmmJsonParser.parseEpoch("2026-11-04T00:29:23.112096")
+        for (pad in listOf(" ", "\t", "\n", "\u00A0", "\u2003", "\u3000")) {
+            assertEquals("pad ${pad.toCharArray().map { it.code }}", plain, OmmJsonParser.parseEpoch(pad + "2026-11-04T00:29:23.112096" + pad))
+        }
+    }
 }
