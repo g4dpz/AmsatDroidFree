@@ -113,7 +113,12 @@ class SatPos() {
         isEclipsed = other.isEclipsed
     }
 
-    /** The footprint range circle as 360 pairs of latitude and longitude, in degrees. */
+    /**
+     * The footprint range circle as 360 pairs of latitude and longitude, in degrees.
+     *
+     * REFERENCE IMPLEMENTATION: the map draws from [rangeCircleFlat], which makes no per-point arrays. This one is kept
+     * (and still built on demand) so `MapProjectionTest` and `RangeCircleTest` can check the flat version against it.
+     */
     val rangeCircle: Array<DoubleArray>
         get() {
             val flat = calculateRangeCircleFlat(this)

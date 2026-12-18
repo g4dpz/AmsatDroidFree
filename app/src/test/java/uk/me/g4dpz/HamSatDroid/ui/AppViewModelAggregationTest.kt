@@ -14,12 +14,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import uk.me.g4dpz.HamSatDroid.data.AggregatedKepsRepository
+import uk.me.g4dpz.HamSatDroid.data.AggregatedKepsStore
 import uk.me.g4dpz.HamSatDroid.data.DefaultProviders
 import uk.me.g4dpz.HamSatDroid.data.DownloadResponse
 import uk.me.g4dpz.HamSatDroid.data.FileStore
@@ -28,6 +30,7 @@ import uk.me.g4dpz.HamSatDroid.data.KepsDownloader
 import uk.me.g4dpz.HamSatDroid.data.KepsRepository
 import uk.me.g4dpz.HamSatDroid.data.KepsSource
 import uk.me.g4dpz.HamSatDroid.data.KepsUpdateInterval
+import uk.me.g4dpz.HamSatDroid.data.MultiProviderRefreshResult
 import uk.me.g4dpz.HamSatDroid.data.PassStore
 import uk.me.g4dpz.HamSatDroid.data.ProviderIds
 import uk.me.g4dpz.HamSatDroid.data.SettingsRepository
@@ -253,5 +256,21 @@ class AppViewModelAggregationTest {
         now += 60_000L
         vm.refreshAllKeps(userRequested = true)
         assertNotNull("AllFailed must surface latest provider failure", vm.state.value.keps?.lastFailure)
+    }
+
+    @Test
+    fun theProviderFailureStillShowsWhenTheAggregateWasRemovedBeforeItWasPublished() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(503, "Unavailable") }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        val repo = aggregatedRepo()
+        now += 60_000L
+        val result = repo.refresh(respectPermanentBackoff = false) as MultiProviderRefreshResult.Completed
+        assertTrue(result.anyProviderFailed)
+        // the aggregate is deleted and the version moves on before the result is published
+        files().delete(AggregatedKepsStore.AGGREGATE_FILE)
+        vm.applyLoadedCatalogue(result.catalogue, result.aggregateVersion - 1, vm.state.value.selectedCatnum)
+        assertNotEquals("the single-source copy is showing", "AGGREGATED", vm.state.value.keps?.source)
+        assertEquals(ProviderIds.OSCARWATCH, vm.state.value.keps?.lastFailure?.source)
     }
 }

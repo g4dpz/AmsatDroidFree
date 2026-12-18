@@ -463,8 +463,9 @@ class AggregatedKepsRepositoryTest {
         val decodedCache = AggregatedKepsStore.decodeProviderCache(encodedCache)!!
         assertEquals(cache, decodedCache)
 
-        val metaOnly = AggregatedKepsStore.decodeProviderCache(encodedCache, includeElements = false)!!
-        assertEquals(emptyList<uk.me.g4dpz.satellite.OrbitalElements>(), metaOnly.elements)
+        val metaOnly = AggregatedKepsStore.decodeProviderCacheMetadata(encodedCache)!!
+        assertEquals(cache.providerId, metaOnly.providerId)
+        assertEquals(cache.endpoint, metaOnly.endpoint)
         assertEquals(cache.lastStatus, metaOnly.lastStatus)
         assertEquals(cache.lastError, metaOnly.lastError)
         assertEquals(cache.lastAttemptMillis, metaOnly.lastAttemptMillis)

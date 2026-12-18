@@ -68,13 +68,13 @@ parallel across your chosen satellites, with window and minimum-elevation
 filters.*
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location, automatic keps updates and sources, orbital data diagnostics, theme picker, red night auto-switch, keep-screen-on and aiming-axis options. The exact coordinates are redacted." width="360">
+  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location, automatic keps updates and source, theme picker, red night auto-switch, keep-screen-on and aiming-axis options. The exact coordinates are redacted." width="360">
 </p>
 
-*Settings: locator-first home location, automatic keps updates and sources,
-orbital data diagnostics, the theme picker, automatic red night mode,
-keep-screen-on and the aiming axis. (The exact coordinates are redacted in
-this screenshot.)*
+*Settings: locator-first home location, automatic keps updates and source, the
+theme picker, automatic red night mode, keep-screen-on and the aiming axis.
+(The exact coordinates are redacted in this screenshot, which is from before
+the orbital element sources and the diagnostics screen were added.)*
 
 <p align="center">
   <img src="docs/screenshots/aim-compass.png" alt="AmsatDroid sky screen with the compass-rotated chart and Aim mode: plain instructions like 'Turn right 139 degrees, raise 5 degrees', the pointing and satellite bearings, compass accuracy and a magnet warning. Coordinates redacted." width="360">

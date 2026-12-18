@@ -976,6 +976,7 @@ internal fun rememberShownPasses(
     selectedPassId: String?,
     tickerState: State<Long>,
 ): ShownPasses {
+    // A pass leaves at its end, to the millisecond, as PassSummary.isOver says (see rememberActiveByEnd for the rule)
     val active = rememberActiveByEnd(passes, tickerState) { it.end }
     return remember(active, minElevation, selectedPassId) {
         ShownPasses(active, PassFilter.visible(active, minElevation, selectedPassId))

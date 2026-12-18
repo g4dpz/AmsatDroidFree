@@ -235,8 +235,9 @@ object OmmJsonParser {
     internal fun parseEpoch(text: String): Pair<Int, Double> {
         var start = 0
         var end = text.length
-        while (start < end && text[start] <= ' ') start++
-        while (end > start && text[end - 1] <= ' ') end--
+        // The same characters String.trim() strips (Unicode white space as well as controls), without a copy
+        while (start < end && text[start].isWhitespace()) start++
+        while (end > start && text[end - 1].isWhitespace()) end--
         val len = end - start
         if (len < 19) throw IllegalArgumentException("Bad epoch: $text")
         val sep = text[start + 10]

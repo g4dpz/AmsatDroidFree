@@ -91,6 +91,7 @@ fun ContactPlannerScreen(
     val formats = rememberDisplayFormats()
     // A window that has finished goes from the list (checked each tick via sorted end timestamps so 1-second ticks
     // do not allocate a new Instant or filtered list unless a window actually ends).
+    // A window leaves at its end, to the millisecond, as end.isAfter(now) says (see rememberActiveByEnd for the rule)
     val windows = rememberActiveByEnd(state.windows, tickerState) { it.end }
     // Opening the station editor or another screen, or the app going to the background, stops the search
     LifecycleStartEffect(viewModel) {

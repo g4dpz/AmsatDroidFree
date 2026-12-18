@@ -683,7 +683,7 @@ class AppViewModel(
     }
 
     private fun latestProviderFailure(repo: AggregatedKepsRepository): KepsStatus.Failure? {
-        val failed = repo.loadProviderCaches(includeElements = false).values
+        val failed = repo.loadProviderMetadata().values
             .filter { it.lastStatus == ProviderStatus.FAILED && it.lastError != null && it.lastAttemptMillis != null }
             .maxByOrNull { it.lastAttemptMillis!! }
             ?: return null
@@ -816,7 +816,14 @@ class AppViewModel(
     internal fun applyLoadedCatalogue(catalogue: AggregatedCatalogue, version: Long, preferred: Int?): LoadedKeps =
         synchronized(reloadLock) {
             if (aggregatedKeps != null && aggregatedKeps.aggregateVersion() != version) {
-                loadAndApplyLocked(preferred)
+                val loaded = loadAndApplyLocked(preferred)
+                if (loaded.source != SOURCE_AGGREGATED) {
+                    // The aggregate was removed after this refresh, so the single-source copy is showing; the legacy
+                    // path knows nothing of provider failures, but this refresh's still apply
+                    val lastFailure = latestProviderFailure(aggregatedKeps)
+                    _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
+                }
+                loaded
             } else {
                 applyCatalogueLocked(catalogue, preferred)
             }

@@ -43,6 +43,27 @@ data class ProviderCache(
     val permanentFailureEndpoint: String? = null,
 )
 
+/**
+ * What a provider cache records about its last fetch, without the elements: cheap to read for the failure banner.
+ * A separate type, so a value read without elements can never be mistaken for a cache that has none (an empty
+ * [ProviderCache] means "this provider has nothing stored" and drives deletion and refetching).
+ */
+data class ProviderCacheMetadata(
+    val providerId: String,
+    val endpoint: String,
+    val detectedFormat: KepsFormat?,
+    val rejectedCount: Int,
+    val fetchedAtMillis: Long?,
+    val validatedAtMillis: Long?,
+    val lastAttemptMillis: Long?,
+    val etag: String?,
+    val lastModified: String?,
+    val lastStatus: ProviderStatus,
+    val lastError: String?,
+    val permanentFailureAtMillis: Long?,
+    val permanentFailureEndpoint: String?,
+)
+
 /** Atomic JSON persistence for per-provider caches (`provider_cache_<id>.json`) and the aggregate catalogue (`keps_aggregate.json`). */
 object AggregatedKepsStore {
 
@@ -93,33 +114,58 @@ object AggregatedKepsStore {
         return sb.toString()
     }
 
-    /**
-     * Decodes a persisted provider cache JSON string. Passing [includeElements] = `false` skips constructing and
-     * validating [OrbitalElements] instances (returning an empty list) when callers only need metadata such as
-     * `lastStatus`, `lastError`, or `lastAttemptMillis`; JSON structure validation still runs via `org.json`.
-     */
-    fun decodeProviderCache(text: String, includeElements: Boolean = true): ProviderCache? = try {
+    /** Decodes a persisted provider cache, with its elements. */
+    fun decodeProviderCache(text: String): ProviderCache? = try {
         val root = JSONObject(text)
         if (root.getInt("schema") != PROVIDER_SCHEMA) return null
         val array = root.getJSONArray("elements")
-        val elements = if (includeElements) {
-            ArrayList<OrbitalElements>(array.length()).also { out ->
-                for (i in 0 until array.length()) {
-                    array.optJSONObject(i)?.let(KepsJson::decodeElement)?.let(out::add)
-                }
+        val elements = ArrayList<OrbitalElements>(array.length()).also { out ->
+            for (i in 0 until array.length()) {
+                array.optJSONObject(i)?.let(KepsJson::decodeElement)?.let(out::add)
             }
-        } else {
-            emptyList()
         }
-        val formatName = root.optNullableString("detectedFormat")
-        val format = formatName?.let { runCatching { KepsFormat.valueOf(it) }.getOrNull() }
-        val statusName = root.optNullableString("lastStatus")
-        val status = statusName?.let { runCatching { ProviderStatus.valueOf(it) }.getOrNull() } ?: ProviderStatus.NEVER
+        val m = readMetadata(root)
         ProviderCache(
+            providerId = m.providerId,
+            endpoint = m.endpoint,
+            detectedFormat = m.detectedFormat,
+            elements = elements,
+            rejectedCount = m.rejectedCount,
+            fetchedAtMillis = m.fetchedAtMillis,
+            validatedAtMillis = m.validatedAtMillis,
+            lastAttemptMillis = m.lastAttemptMillis,
+            etag = m.etag,
+            lastModified = m.lastModified,
+            lastStatus = m.lastStatus,
+            lastError = m.lastError,
+            permanentFailureAtMillis = m.permanentFailureAtMillis,
+            permanentFailureEndpoint = m.permanentFailureEndpoint,
+        )
+    } catch (e: JSONException) {
+        null
+    }
+
+    /**
+     * Decodes only what the cache says about its last fetch, without building or validating any [OrbitalElements].
+     * The JSON structure is still checked, including that `elements` is an array.
+     */
+    fun decodeProviderCacheMetadata(text: String): ProviderCacheMetadata? = try {
+        val root = JSONObject(text)
+        if (root.getInt("schema") != PROVIDER_SCHEMA) return null
+        root.getJSONArray("elements")
+        readMetadata(root)
+    } catch (e: JSONException) {
+        null
+    }
+
+    private fun readMetadata(root: JSONObject): ProviderCacheMetadata {
+        val format = root.optNullableString("detectedFormat")?.let { runCatching { KepsFormat.valueOf(it) }.getOrNull() }
+        val status = root.optNullableString("lastStatus")?.let { runCatching { ProviderStatus.valueOf(it) }.getOrNull() }
+            ?: ProviderStatus.NEVER
+        return ProviderCacheMetadata(
             providerId = root.getString("providerId"),
             endpoint = root.getString("endpoint"),
             detectedFormat = format,
-            elements = elements,
             rejectedCount = root.optInt("rejectedCount", 0),
             fetchedAtMillis = root.optNullableLong("fetchedAtMillis"),
             validatedAtMillis = root.optNullableLong("validatedAtMillis"),
@@ -131,8 +177,6 @@ object AggregatedKepsStore {
             permanentFailureAtMillis = root.optNullableLong("permanentFailureAtMillis"),
             permanentFailureEndpoint = root.optNullableString("permanentFailureEndpoint"),
         )
-    } catch (e: JSONException) {
-        null
     }
 
     fun encodeAggregate(catalogue: AggregatedCatalogue): String {
@@ -267,12 +311,9 @@ object AggregatedKepsStore {
         null
     }
 
-    private fun JSONObject.optNullableString(key: String): String? {
-        val raw = opt(key)
-        if (raw == null || raw === JSONObject.NULL) return null
-        val s = if (raw is String) raw else raw.toString()
-        return s.takeIf { it.isNotEmpty() }
-    }
+    /** A string value, or null when the key is missing, null, empty, or not a string (an object or array in a damaged file). */
+    private fun JSONObject.optNullableString(key: String): String? =
+        (opt(key) as? String)?.takeIf { it.isNotEmpty() }
 
     private fun JSONObject.optNullableLong(key: String): Long? {
         val raw = opt(key)

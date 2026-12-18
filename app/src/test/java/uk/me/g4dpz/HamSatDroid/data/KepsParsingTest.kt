@@ -482,4 +482,13 @@ class KepsParsingTest {
             }
         }
     }
+
+    @Test
+    fun anEpochPaddedWithUnicodeSpacesParsesAsItDidBeforeTheRewrite() {
+        // String.trim() stripped Unicode white space as well as controls; the allocation-free trim must too
+        val plain = OmmJsonParser.parseEpoch("2026-11-04T00:29:23.112096")
+        for (pad in listOf(" ", "\t", "\n", "\u00A0", "\u2003", "\u3000")) {
+            assertEquals("pad ${pad.toCharArray().map { it.code }}", plain, OmmJsonParser.parseEpoch(pad + "2026-11-04T00:29:23.112096" + pad))
+        }
+    }
 }

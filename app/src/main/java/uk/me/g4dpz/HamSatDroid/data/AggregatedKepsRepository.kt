@@ -42,8 +42,12 @@ sealed interface MultiProviderRefreshResult {
         val catalogue: AggregatedCatalogue,
         val providerResults: List<ProviderRefreshSummary>,
         val anyProviderFailed: Boolean,
-        /** Monotonic aggregate write version captured inside `REFRESH_LOCK` when this catalogue was published. */
-        val aggregateVersion: Long = 0L,
+        /**
+         * Monotonic aggregate write version captured inside `REFRESH_LOCK` when this catalogue was published. Required:
+         * it decides whether the result can be shown as it is or the file must be read again, so leaving it out would
+         * silently take the wrong path.
+         */
+        val aggregateVersion: Long,
     ) : MultiProviderRefreshResult
 
     /**
@@ -132,15 +136,25 @@ class AggregatedKepsRepository(
     fun lastModifiedMillis(): Long? = files.lastModified(AggregatedKepsStore.AGGREGATE_FILE)
 
     /** Reads the last-known-good cache for a single provider, or null if never cached. */
-    fun loadProviderCache(providerId: String, includeElements: Boolean = true): ProviderCache? =
+    fun loadProviderCache(providerId: String): ProviderCache? =
         files.readTextOrNull(AggregatedKepsStore.providerFileName(providerId))
-            ?.let { AggregatedKepsStore.decodeProviderCache(it, includeElements = includeElements) }
+            ?.let(AggregatedKepsStore::decodeProviderCache)
 
-    /** Reads all available provider caches keyed by provider ID (for Diagnostics or metadata inspection). */
-    fun loadProviderCaches(includeElements: Boolean = true): Map<String, ProviderCache> {
+    /** Reads all available provider caches keyed by provider ID, with their elements (for Diagnostics). */
+    fun loadProviderCaches(): Map<String, ProviderCache> {
         val result = LinkedHashMap<String, ProviderCache>()
         for (provider in providers()) {
-            loadProviderCache(provider.config.id, includeElements = includeElements)
+            loadProviderCache(provider.config.id)?.let { result[provider.config.id] = it }
+        }
+        return result
+    }
+
+    /** What each provider's cache says about its last fetch, without the elements; keyed by provider ID. */
+    fun loadProviderMetadata(): Map<String, ProviderCacheMetadata> {
+        val result = LinkedHashMap<String, ProviderCacheMetadata>()
+        for (provider in providers()) {
+            files.readTextOrNull(AggregatedKepsStore.providerFileName(provider.config.id))
+                ?.let(AggregatedKepsStore::decodeProviderCacheMetadata)
                 ?.let { result[provider.config.id] = it }
         }
         return result
