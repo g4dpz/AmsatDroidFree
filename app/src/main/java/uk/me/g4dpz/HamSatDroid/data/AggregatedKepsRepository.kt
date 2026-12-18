@@ -98,6 +98,13 @@ class AggregatedKepsRepository(
     /** Monotonic version bumped inside [REFRESH_LOCK] on every persisted aggregate write or delete. */
     fun aggregateVersion(): Long = AGGREGATE_VERSION.get()
 
+    /**
+     * Runs [block] while no aggregate write or delete can happen: they all hold `REFRESH_LOCK` from the file operation
+     * to the version bump, so inside here the version and the file agree. A caller that checks [aggregateVersion] and
+     * then publishes or reloads does both in here, so a write cannot land between the check and the publication.
+     */
+    internal fun <T> whileWritesPaused(block: () -> T): T = synchronized(REFRESH_LOCK) { block() }
+
     fun loadCatalogue(): AggregatedCatalogue? {
         val text = files.readTextOrNull(AggregatedKepsStore.AGGREGATE_FILE) ?: return null
         val stored = AggregatedKepsStore.decodeAggregate(text) ?: return null

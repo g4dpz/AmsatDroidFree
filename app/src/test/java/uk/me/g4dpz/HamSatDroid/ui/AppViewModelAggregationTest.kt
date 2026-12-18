@@ -4,6 +4,8 @@ package uk.me.g4dpz.HamSatDroid.ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -309,5 +311,45 @@ class AppViewModelAggregationTest {
         val reloaded = viewModel().state.value.satellites.map { it.catnum }.toSet()
         assertTrue("some elements have expired by now ($before before)", reloaded.size < before)
         assertEquals(reloaded, vm.state.value.satellites.map { it.catnum }.toSet())
+        // the first event is the start-up update; the second is this refresh
+        val event = withTimeout(1000) { vm.events.take(2).toList().last() } as UiEvent.AggregatedKepsUpdated
+        assertEquals("the message counts what is on screen", reloaded.size, event.totalCount)
+    }
+
+    @Test
+    fun aWriteInProgressHoldsBackThePublicationOfAnOlderCatalogue() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        val older = aggregatedRepo().loadCatalogue()!!
+        val olderVersion = aggregatedRepo().aggregateVersion()
+        val olderCount = older.satellites.size
+        // A background write holds the repository lock inside its config() call; it then writes a smaller catalogue
+        val inWrite = java.util.concurrent.CountDownLatch(1)
+        val letWriteGo = java.util.concurrent.CountDownLatch(1)
+        val writer = AggregatedKepsRepository(
+            files = files(),
+            providers = { emptyList() },
+            config = {
+                inWrite.countDown()
+                assertTrue(letWriteGo.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                settings.aggregationConfig().copy(enabledProviderIds = listOf(ProviderIds.AMSAT_GP))
+            },
+            clock = { now },
+        )
+        val writing = kotlin.concurrent.thread { writer.reaggregateWithVersion() }
+        assertTrue(inWrite.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val publishing = kotlin.concurrent.thread {
+            vm.applyLoadedCatalogue(older, olderVersion, null, vm.state.value.selectedCatnum)
+        }
+        publishing.join(300) // it must wait for the write rather than publish the older catalogue
+        assertTrue("publication waited for the write", publishing.isAlive)
+        assertEquals(olderCount, vm.state.value.satellites.size)
+        letWriteGo.countDown()
+        writing.join(10_000)
+        publishing.join(10_000)
+        val onDisk = aggregatedRepo().loadCatalogue()!!.satellites.map { it.elements.catnum }.toSet()
+        assertTrue("the write changed the catalogue", onDisk.size < olderCount)
+        assertEquals("the screen converged on the written catalogue", onDisk, vm.state.value.satellites.map { it.catnum }.toSet())
     }
 }

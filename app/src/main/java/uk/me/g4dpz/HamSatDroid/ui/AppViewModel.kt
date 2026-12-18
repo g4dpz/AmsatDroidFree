@@ -132,6 +132,8 @@ class AppViewModel(
     @Volatile
     private var tlesByCatnum: Map<Int, TLE> = emptyMap()
     private var kepsModified: Long? = null
+    /** The aggregated catalogue last shown, or null when the single-source copy is; guarded by [reloadLock]. */
+    private var appliedCatalogue: AggregatedCatalogue? = null
     private var calcJob: Job? = null
 
     /**
@@ -654,13 +656,16 @@ class AppViewModel(
             when (val result = repo.refresh(respectPermanentBackoff = !userRequested)) {
                 is MultiProviderRefreshResult.Completed -> {
                     val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
-                    applyLoadedCatalogue(result.catalogue, result.aggregateVersion, result.aggregateModifiedMillis, preferred)
+                    val shown = synchronized(reloadLock) {
+                        applyLoadedCatalogue(result.catalogue, result.aggregateVersion, result.aggregateModifiedMillis, preferred)
+                        appliedCatalogue ?: result.catalogue // what is on screen, which may have lost expired entries
+                    }
                     appliedCompleted = true
                     _events.trySend(
                         UiEvent.AggregatedKepsUpdated(
-                            totalCount = result.catalogue.satellites.size,
+                            totalCount = shown.satellites.size,
                             providerResults = result.providerResults,
-                            commonCount = result.catalogue.stats.commonToAllEnabled,
+                            commonCount = shown.stats.commonToAllEnabled,
                             anyProviderFailed = result.anyProviderFailed,
                         )
                     )
@@ -806,8 +811,10 @@ class AppViewModel(
         if (catalogue != null) {
             return applyCatalogueLocked(catalogue, modified, preferred)
         }
+        val legacyModified = currentKepsModified() // before the read, for the same reason as above
         val loaded = keps.load()
-        kepsModified = currentKepsModified()
+        kepsModified = legacyModified
+        appliedCatalogue = null
         apply(loaded, preferred)
         return loaded
     }
@@ -822,31 +829,43 @@ class AppViewModel(
         version: Long,
         modifiedMillis: Long?,
         preferred: Int?,
-    ): LoadedKeps =
-        synchronized(reloadLock) {
-            if (aggregatedKeps != null && aggregatedKeps.aggregateVersion() != version) {
-                val loaded = loadAndApplyLocked(preferred)
-                if (loaded.source != SOURCE_AGGREGATED) {
-                    // The aggregate was removed after this refresh, so the single-source copy is showing. That legacy
-                    // copy has no provider failure state of its own, so this refresh's failures are applied here to
-                    // keep the banner visible
-                    val lastFailure = latestProviderFailure(aggregatedKeps)
-                    _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
-                }
-                loaded
-            } else {
-                // The catalogue was built before the network fetches finished; expire what has expired since, as a
-                // reload (loadCatalogue) would, so the two ways of showing a catalogue agree
-                val current = aggregatedKeps?.activeNow(catalogue) ?: catalogue
-                applyCatalogueLocked(current, modifiedMillis, preferred)
+    ): LoadedKeps = synchronized(reloadLock) {
+        // Check, publish and any fallback reload all happen while aggregate writes are held off, so a write cannot
+        // land between the version check and the publication (it would otherwise leave this older catalogue showing)
+        val repo = aggregatedKeps
+        if (repo == null) applyCatalogueLocked(catalogue, modifiedMillis, preferred)
+        else repo.whileWritesPaused { publishChecked(repo, catalogue, version, modifiedMillis, preferred) }
+    }
+
+    private fun publishChecked(
+        repo: AggregatedKepsRepository,
+        catalogue: AggregatedCatalogue,
+        version: Long,
+        modifiedMillis: Long?,
+        preferred: Int?,
+    ): LoadedKeps {
+        if (repo.aggregateVersion() != version) {
+            val loaded = loadAndApplyLocked(preferred)
+            if (loaded.source != SOURCE_AGGREGATED) {
+                // The aggregate was removed after this refresh, so the single-source copy is showing. That legacy
+                // copy has no provider failure state of its own, so this refresh's failures are applied here to
+                // keep the banner visible
+                val lastFailure = latestProviderFailure(repo)
+                _state.update { it.copy(keps = it.keps?.copy(lastFailure = lastFailure)) }
             }
+            return loaded
         }
+        // The catalogue was built before the network fetches finished; expire what has expired since, as a
+        // reload (loadCatalogue) would, so the two ways of showing a catalogue agree
+        return applyCatalogueLocked(repo.activeNow(catalogue), modifiedMillis, preferred)
+    }
 
     private fun applyCatalogueLocked(catalogue: AggregatedCatalogue, modifiedMillis: Long?, preferred: Int?): LoadedKeps {
         val tles = catalogue.satellites.mapNotNull { sat ->
             runCatching { TLE.fromElements(sat.elements) }.getOrNull()
         }
         kepsModified = modifiedMillis
+        appliedCatalogue = catalogue
         applyAggregated(catalogue, tles, preferred)
         return LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
     }
