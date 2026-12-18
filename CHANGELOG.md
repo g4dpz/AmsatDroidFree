@@ -4,6 +4,10 @@ What changed in each version of AmsatDroid, newest first. Each entry says what a
 
 The bullet points of the newest entry are also what goes into the Play Console release notes (500 characters per language, plain text, without the version heading or the `###` lines), so keep each release's bullets short, under about 450 characters, and in plain words.
 
+## [2.7.0] - 2026-12-18 (versionCode 2700)
+### Changed
+- One Use my location button replaces Use GPS and Use network location. The app now asks only for your approximate location, never precise, and says the position found is approximate.
+- Faster saving of orbital elements, and less work drawing the map.
 ## [2.6.0] - 2026-12-08 (versionCode 2600)
 ### Added
 - Orbital elements from OscarWatch and AMSAT combined, the newest for each satellite; automatic updates every 6, 12 or 24 hours, or by hand.
