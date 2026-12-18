@@ -438,4 +438,71 @@ class AggregatedKepsRepositoryTest {
         assertEquals(1, downloader.calls[DefaultProviders.DEFAULT_OSCARWATCH_URL]!!.get())
         assertEquals(2, downloader.calls[DefaultProviders.DEFAULT_AMSAT_GP_URL]!!.get())
     }
+
+    @Test
+    fun storeRoundTripsSpecialCharactersAndMetadataOnlyDecode() {
+        val weirdName = "SAT \"Alpha\" \\ Line1\nLine2\t\u0007"
+        val elem = OmmJsonParser.parse(amsatJson).elements.first().copy(name = weirdName, objectId = "2026-001\"A")
+        val cache = ProviderCache(
+            providerId = ProviderIds.AMSAT_GP,
+            endpoint = DefaultProviders.DEFAULT_AMSAT_GP_URL,
+            detectedFormat = KepsFormat.OMM_JSON,
+            elements = listOf(elem),
+            rejectedCount = 2,
+            fetchedAtMillis = now,
+            validatedAtMillis = now,
+            lastAttemptMillis = now,
+            etag = "W/\"etag\\quote\"",
+            lastModified = "Tue, 08 Dec 2026 00:00:00 GMT",
+            lastStatus = ProviderStatus.FAILED,
+            lastError = "HTTP 503:\n\"Service\\Unavailable\"\t\u0001",
+            permanentFailureAtMillis = null,
+            permanentFailureEndpoint = null,
+        )
+        val encodedCache = AggregatedKepsStore.encodeProviderCache(cache)
+        val decodedCache = AggregatedKepsStore.decodeProviderCache(encodedCache)!!
+        assertEquals(cache, decodedCache)
+
+        val metaOnly = AggregatedKepsStore.decodeProviderCache(encodedCache, includeElements = false)!!
+        assertEquals(emptyList<uk.me.g4dpz.satellite.OrbitalElements>(), metaOnly.elements)
+        assertEquals(cache.lastStatus, metaOnly.lastStatus)
+        assertEquals(cache.lastError, metaOnly.lastError)
+        assertEquals(cache.lastAttemptMillis, metaOnly.lastAttemptMillis)
+        assertEquals(cache.etag, metaOnly.etag)
+
+        val catalogue = uk.me.g4dpz.HamSatDroid.domain.CatalogueAggregator.aggregate(
+            snapshots = listOf(uk.me.g4dpz.HamSatDroid.domain.ProviderSnapshot(ProviderIds.AMSAT_GP, listOf(elem))),
+            providerPriority = listOf(ProviderIds.AMSAT_GP),
+            strategy = AggregationStrategy.NEWEST_EPOCH,
+            nowMillis = now,
+        )
+        val decodedCatalogue = AggregatedKepsStore.decodeAggregate(AggregatedKepsStore.encodeAggregate(catalogue))!!
+        assertEquals(catalogue, decodedCatalogue)
+
+        // KepsJson.encode/decode round-trips \b, \f, \r, quotes, backslashes, control chars and UTF-16 surrogates.
+        val allEscapes = elem.copy(name = "A\bB\u000CC\rD\"E\\F\u0001\uD83D\uDEF0")
+        val stored = StoredKeps("TEST\"\\SRC", now, listOf(allEscapes))
+        assertEquals(stored, KepsJson.decode(KepsJson.encode(stored)))
+
+        // Non-finite doubles are rejected with JSONException just like org.json.JSONObject.put.
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            try {
+                KepsJson.encode(StoredKeps("TEST", now, listOf(elem.copy(bstar = bad))))
+                org.junit.Assert.fail("Expected JSONException for non-finite double $bad")
+            } catch (expected: org.json.JSONException) {
+                // expected
+            }
+        }
+
+        // Malformed nullable fields in provider cache JSON: non-numeric long returns null, empty string returns null.
+        val badLongJson = encodedCache.replace("\"fetchedAtMillis\":$now", "\"fetchedAtMillis\":\"not-a-number\"")
+        assertNull(AggregatedKepsStore.decodeProviderCache(badLongJson))
+        val badBoolLongJson = encodedCache.replace("\"fetchedAtMillis\":$now", "\"fetchedAtMillis\":true")
+        assertNull(AggregatedKepsStore.decodeProviderCache(badBoolLongJson))
+        val emptyErrJson = encodedCache.replace(
+            "\"lastError\":\"HTTP 503:\\n\\\"Service\\\\Unavailable\\\"\\t\\u0001\"",
+            "\"lastError\":\"\"",
+        )
+        assertNull(AggregatedKepsStore.decodeProviderCache(emptyErrJson)!!.lastError)
+    }
 }

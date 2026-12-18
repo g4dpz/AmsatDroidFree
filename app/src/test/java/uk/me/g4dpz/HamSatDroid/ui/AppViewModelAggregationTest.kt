@@ -220,4 +220,38 @@ class AppViewModelAggregationTest {
         assertTrue(offline.state.value.passes.isEmpty())
         assertEquals("AGGREGATED", offline.state.value.keps!!.source)
     }
+
+    @Test
+    fun staleVersionApplyLoadedCatalogueFallsBackToLatestPersistedStateAndTracksLastFailure() = runTest {
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(200, owTle) }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        val vm = viewModel()
+        assertEquals(10, vm.state.value.satellites.size)
+        val staleCatalogue = aggregatedRepo().loadCatalogue()!!
+        val staleVersion = aggregatedRepo().aggregateVersion()
+
+        // Disable OscarWatch -> reaggregates to AMSAT-only (5 satellites) and advances aggregateVersion.
+        settings.enabledProviders.value = listOf(ProviderIds.AMSAT_GP)
+        assertEquals(5, vm.state.value.satellites.size)
+
+        // Simulate an older concurrent refresh finishing late and attempting to apply staleCatalogue with staleVersion:
+        // version mismatch must reload latest disk state (5 satellites) rather than resurrecting the 10-sat catalogue.
+        vm.applyLoadedCatalogue(staleCatalogue, staleVersion, vm.state.value.selectedCatnum)
+        assertEquals(5, vm.state.value.satellites.size)
+
+        // Partial failure on Completed records lastFailure via applyAggregated without needing finally re-read.
+        settings.enabledProviders.value = listOf(ProviderIds.OSCARWATCH, ProviderIds.AMSAT_GP)
+        handlers[DefaultProviders.DEFAULT_OSCARWATCH_URL] = { DownloadResponse(503, "Unavailable") }
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(200, amsatJson) }
+        now += 60_000L
+        vm.refreshAllKeps(userRequested = true)
+        assertNotNull("Partial failure Completed must still surface provider lastFailure", vm.state.value.keps?.lastFailure)
+        assertEquals(ProviderIds.OSCARWATCH, vm.state.value.keps?.lastFailure?.source)
+
+        // AllFailed also updates lastFailure in finally.
+        handlers[DefaultProviders.DEFAULT_AMSAT_GP_URL] = { DownloadResponse(503, "Busy") }
+        now += 60_000L
+        vm.refreshAllKeps(userRequested = true)
+        assertNotNull("AllFailed must surface latest provider failure", vm.state.value.keps?.lastFailure)
+    }
 }

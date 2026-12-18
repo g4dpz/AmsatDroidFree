@@ -104,6 +104,51 @@ object MapProjection {
     }
 
     /**
+     * Streams the same move/line sequence as [polylines] without allocating intermediate float lists or arrays.
+     */
+    inline fun tracePolylines(
+        points: List<GeoPoint>,
+        mapWidth: Double,
+        mapHeight: Double,
+        centreDeg: Double = 0.0,
+        onMove: (Float, Float) -> Unit,
+        onLine: (Float, Float) -> Unit,
+    ) {
+        val halfWidth = mapWidth / 2.0
+        var oldX = 0f
+        for (i in points.indices) {
+            val p = points[i]
+            val px = x(p.longitudeDeg, mapWidth, centreDeg).toFloat()
+            val py = y(p.latitudeDeg, mapHeight).roundToInt().toFloat()
+            if (i == 0 || abs(px - oldX) > halfWidth) onMove(px, py) else onLine(px, py)
+            oldX = px
+        }
+    }
+
+    /**
+     * Streams move/line operations from a flat `[lat0, lon0, lat1, lon1, ...]` array (such as `SatPos.rangeCircleFlat()`)
+     * directly into a Canvas [Path] without allocating per-point `GeoPoint` or polyline arrays.
+     */
+    inline fun tracePolylinesFlat(
+        latLonDeg: DoubleArray,
+        mapWidth: Double,
+        mapHeight: Double,
+        centreDeg: Double = 0.0,
+        onMove: (Float, Float) -> Unit,
+        onLine: (Float, Float) -> Unit,
+    ) {
+        val halfWidth = mapWidth / 2.0
+        var oldX = 0f
+        val count = latLonDeg.size / 2
+        for (i in 0 until count) {
+            val px = x(latLonDeg[2 * i + 1], mapWidth, centreDeg).toFloat()
+            val py = y(latLonDeg[2 * i], mapHeight).roundToInt().toFloat()
+            if (i == 0 || abs(px - oldX) > halfWidth) onMove(px, py) else onLine(px, py)
+            oldX = px
+        }
+    }
+
+    /**
      * Where the ground track of [satellite] goes from [from] for [minutes] minutes, one point every [stepSeconds].
      * Use a ground station of your own for this call: the prediction code writes into it.
      */

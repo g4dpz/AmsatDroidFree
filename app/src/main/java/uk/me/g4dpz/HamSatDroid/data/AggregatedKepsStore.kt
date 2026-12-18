@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.me.g4dpz.HamSatDroid.data
 
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import uk.me.g4dpz.HamSatDroid.domain.AggregatedCatalogue
@@ -50,41 +49,67 @@ object AggregatedKepsStore {
     private const val PROVIDER_SCHEMA = 1
     private const val AGGREGATE_SCHEMA = 1
     const val AGGREGATE_FILE = "keps_aggregate.json"
+    private val UNSAFE_PROVIDER_ID_CHARS = Regex("[^A-Za-z0-9_-]")
 
     fun providerFileName(providerId: String): String {
-        val safe = providerId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val safe = UNSAFE_PROVIDER_ID_CHARS.replace(providerId, "_")
         return "provider_cache_$safe.json"
     }
 
     fun encodeProviderCache(cache: ProviderCache): String {
-        val array = JSONArray()
-        for (e in cache.elements) array.put(KepsJson.encodeElement(e))
-        return JSONObject()
-            .put("schema", PROVIDER_SCHEMA)
-            .put("providerId", cache.providerId)
-            .put("endpoint", cache.endpoint)
-            .put("detectedFormat", cache.detectedFormat?.name ?: JSONObject.NULL)
-            .put("rejectedCount", cache.rejectedCount)
-            .put("fetchedAtMillis", cache.fetchedAtMillis ?: JSONObject.NULL)
-            .put("validatedAtMillis", cache.validatedAtMillis ?: JSONObject.NULL)
-            .put("lastAttemptMillis", cache.lastAttemptMillis ?: JSONObject.NULL)
-            .put("etag", cache.etag ?: JSONObject.NULL)
-            .put("lastModified", cache.lastModified ?: JSONObject.NULL)
-            .put("lastStatus", cache.lastStatus.name)
-            .put("lastError", cache.lastError ?: JSONObject.NULL)
-            .put("permanentFailureAtMillis", cache.permanentFailureAtMillis ?: JSONObject.NULL)
-            .put("permanentFailureEndpoint", cache.permanentFailureEndpoint ?: JSONObject.NULL)
-            .put("elements", array)
-            .toString()
+        val sb = StringBuilder(256 + cache.elements.size * 280)
+        sb.append("{\"schema\":").append(PROVIDER_SCHEMA)
+        sb.append(",\"providerId\":")
+        KepsJson.appendJsonString(sb, cache.providerId)
+        sb.append(",\"endpoint\":")
+        KepsJson.appendJsonString(sb, cache.endpoint)
+        sb.append(",\"detectedFormat\":")
+        KepsJson.appendNullableJsonString(sb, cache.detectedFormat?.name)
+        sb.append(",\"rejectedCount\":").append(cache.rejectedCount)
+        sb.append(",\"fetchedAtMillis\":")
+        KepsJson.appendNullableLong(sb, cache.fetchedAtMillis)
+        sb.append(",\"validatedAtMillis\":")
+        KepsJson.appendNullableLong(sb, cache.validatedAtMillis)
+        sb.append(",\"lastAttemptMillis\":")
+        KepsJson.appendNullableLong(sb, cache.lastAttemptMillis)
+        sb.append(",\"etag\":")
+        KepsJson.appendNullableJsonString(sb, cache.etag)
+        sb.append(",\"lastModified\":")
+        KepsJson.appendNullableJsonString(sb, cache.lastModified)
+        sb.append(",\"lastStatus\":")
+        KepsJson.appendJsonString(sb, cache.lastStatus.name)
+        sb.append(",\"lastError\":")
+        KepsJson.appendNullableJsonString(sb, cache.lastError)
+        sb.append(",\"permanentFailureAtMillis\":")
+        KepsJson.appendNullableLong(sb, cache.permanentFailureAtMillis)
+        sb.append(",\"permanentFailureEndpoint\":")
+        KepsJson.appendNullableJsonString(sb, cache.permanentFailureEndpoint)
+        sb.append(",\"elements\":[")
+        for (i in cache.elements.indices) {
+            if (i > 0) sb.append(',')
+            KepsJson.appendElementJson(sb, cache.elements[i])
+        }
+        sb.append("]}")
+        return sb.toString()
     }
 
-    fun decodeProviderCache(text: String): ProviderCache? = try {
+    /**
+     * Decodes a persisted provider cache JSON string. Passing [includeElements] = `false` skips constructing and
+     * validating [OrbitalElements] instances (returning an empty list) when callers only need metadata such as
+     * `lastStatus`, `lastError`, or `lastAttemptMillis`; JSON structure validation still runs via `org.json`.
+     */
+    fun decodeProviderCache(text: String, includeElements: Boolean = true): ProviderCache? = try {
         val root = JSONObject(text)
         if (root.getInt("schema") != PROVIDER_SCHEMA) return null
         val array = root.getJSONArray("elements")
-        val elements = ArrayList<OrbitalElements>(array.length())
-        for (i in 0 until array.length()) {
-            array.optJSONObject(i)?.let(KepsJson::decodeElement)?.let(elements::add)
+        val elements = if (includeElements) {
+            ArrayList<OrbitalElements>(array.length()).also { out ->
+                for (i in 0 until array.length()) {
+                    array.optJSONObject(i)?.let(KepsJson::decodeElement)?.let(out::add)
+                }
+            }
+        } else {
+            emptyList()
         }
         val formatName = root.optNullableString("detectedFormat")
         val format = formatName?.let { runCatching { KepsFormat.valueOf(it) }.getOrNull() }
@@ -111,50 +136,69 @@ object AggregatedKepsStore {
     }
 
     fun encodeAggregate(catalogue: AggregatedCatalogue): String {
-        val enabled = JSONArray()
-        for (id in catalogue.enabledProviderIds) enabled.put(id)
-
-        val sats = JSONArray()
-        for (sat in catalogue.satellites) {
-            val namesObj = JSONObject()
-            for ((k, v) in sat.providerNames) namesObj.put(k, v)
-            val epochsObj = JSONObject()
-            for ((k, v) in sat.providerEpochs) epochsObj.put(k, v)
-            sats.put(
-                JSONObject()
-                    .put("elements", KepsJson.encodeElement(sat.elements))
-                    .put("selectedProviderId", sat.selectedProviderId)
-                    .put("selectionReason", sat.selectionReason.name)
-                    .put("epochMillis", sat.epochMillis)
-                    .put("providerNames", namesObj)
-                    .put("providerEpochs", epochsObj)
-                    .put("hasParameterDiscrepancy", sat.hasParameterDiscrepancy)
-                    .put("withdrawnSinceMillis", sat.withdrawnSinceMillis ?: JSONObject.NULL)
-                    .put("epochRegressionPrevented", sat.epochRegressionPrevented)
-            )
+        val sb = StringBuilder(256 + catalogue.satellites.size * 420)
+        sb.append("{\"schema\":").append(AGGREGATE_SCHEMA)
+        sb.append(",\"aggregatedAtMillis\":").append(catalogue.aggregatedAtMillis)
+        sb.append(",\"strategy\":")
+        KepsJson.appendJsonString(sb, catalogue.strategy.name)
+        sb.append(",\"enabledProviderIds\":[")
+        for (i in catalogue.enabledProviderIds.indices) {
+            if (i > 0) sb.append(',')
+            KepsJson.appendJsonString(sb, catalogue.enabledProviderIds[i])
         }
-
-        val uniqueBy = JSONObject()
-        for ((k, v) in catalogue.stats.uniqueByProvider) uniqueBy.put(k, v)
-        val selectedBy = JSONObject()
-        for ((k, v) in catalogue.stats.selectedByProvider) selectedBy.put(k, v)
-        val statsObj = JSONObject()
-            .put("totalUnique", catalogue.stats.totalUnique)
-            .put("commonToAllEnabled", catalogue.stats.commonToAllEnabled)
-            .put("uniqueByProvider", uniqueBy)
-            .put("selectedByProvider", selectedBy)
-            .put("staleCount", catalogue.stats.staleCount)
-            .put("discrepancyCount", catalogue.stats.discrepancyCount)
-            .put("withdrawnCount", catalogue.stats.withdrawnCount)
-
-        return JSONObject()
-            .put("schema", AGGREGATE_SCHEMA)
-            .put("aggregatedAtMillis", catalogue.aggregatedAtMillis)
-            .put("strategy", catalogue.strategy.name)
-            .put("enabledProviderIds", enabled)
-            .put("satellites", sats)
-            .put("stats", statsObj)
-            .toString()
+        sb.append("],\"satellites\":[")
+        for (i in catalogue.satellites.indices) {
+            if (i > 0) sb.append(',')
+            val sat = catalogue.satellites[i]
+            sb.append("{\"elements\":")
+            KepsJson.appendElementJson(sb, sat.elements)
+            sb.append(",\"selectedProviderId\":")
+            KepsJson.appendJsonString(sb, sat.selectedProviderId)
+            sb.append(",\"selectionReason\":")
+            KepsJson.appendJsonString(sb, sat.selectionReason.name)
+            sb.append(",\"epochMillis\":").append(sat.epochMillis)
+            sb.append(",\"providerNames\":{")
+            var first = true
+            for ((k, v) in sat.providerNames) {
+                if (!first) sb.append(',') else first = false
+                KepsJson.appendJsonString(sb, k)
+                sb.append(':')
+                KepsJson.appendJsonString(sb, v)
+            }
+            sb.append("},\"providerEpochs\":{")
+            first = true
+            for ((k, v) in sat.providerEpochs) {
+                if (!first) sb.append(',') else first = false
+                KepsJson.appendJsonString(sb, k)
+                sb.append(':').append(v)
+            }
+            sb.append("},\"hasParameterDiscrepancy\":").append(sat.hasParameterDiscrepancy)
+            sb.append(",\"withdrawnSinceMillis\":")
+            KepsJson.appendNullableLong(sb, sat.withdrawnSinceMillis)
+            sb.append(",\"epochRegressionPrevented\":").append(sat.epochRegressionPrevented)
+            sb.append('}')
+        }
+        sb.append("],\"stats\":{\"totalUnique\":").append(catalogue.stats.totalUnique)
+        sb.append(",\"commonToAllEnabled\":").append(catalogue.stats.commonToAllEnabled)
+        sb.append(",\"uniqueByProvider\":{")
+        var first = true
+        for ((k, v) in catalogue.stats.uniqueByProvider) {
+            if (!first) sb.append(',') else first = false
+            KepsJson.appendJsonString(sb, k)
+            sb.append(':').append(v)
+        }
+        sb.append("},\"selectedByProvider\":{")
+        first = true
+        for ((k, v) in catalogue.stats.selectedByProvider) {
+            if (!first) sb.append(',') else first = false
+            KepsJson.appendJsonString(sb, k)
+            sb.append(':').append(v)
+        }
+        sb.append("},\"staleCount\":").append(catalogue.stats.staleCount)
+        sb.append(",\"discrepancyCount\":").append(catalogue.stats.discrepancyCount)
+        sb.append(",\"withdrawnCount\":").append(catalogue.stats.withdrawnCount)
+        sb.append("}}")
+        return sb.toString()
     }
 
     fun decodeAggregate(text: String): AggregatedCatalogue? = try {
@@ -223,9 +267,19 @@ object AggregatedKepsStore {
         null
     }
 
-    private fun JSONObject.optNullableString(key: String): String? =
-        if (!has(key) || isNull(key)) null else optString(key, "").takeIf { it.isNotEmpty() }
+    private fun JSONObject.optNullableString(key: String): String? {
+        val raw = opt(key)
+        if (raw == null || raw === JSONObject.NULL) return null
+        val s = if (raw is String) raw else raw.toString()
+        return s.takeIf { it.isNotEmpty() }
+    }
 
-    private fun JSONObject.optNullableLong(key: String): Long? =
-        if (!has(key) || isNull(key)) null else getLong(key)
+    private fun JSONObject.optNullableLong(key: String): Long? {
+        val raw = opt(key)
+        if (raw == null || raw === JSONObject.NULL) return null
+        return when (raw) {
+            is Number -> raw.toLong()
+            else -> getLong(key)
+        }
+    }
 }

@@ -115,7 +115,16 @@ class SatPos() {
 
     /** The footprint range circle as 360 pairs of latitude and longitude, in degrees. */
     val rangeCircle: Array<DoubleArray>
-        get() = calculateRangeCirclePoints(this)
+        get() {
+            val flat = calculateRangeCircleFlat(this)
+            return Array(360) { i -> doubleArrayOf(flat[2 * i], flat[2 * i + 1]) }
+        }
+
+    /**
+     * The footprint range circle as a flat 720-element array of `[lat0, lon0, lat1, lon1, ...]` in degrees.
+     * Avoids allocating 360 per-point arrays on the 1-second live map refresh path.
+     */
+    fun rangeCircleFlat(): DoubleArray = calculateRangeCircleFlat(this)
 
     private companion object {
         const val NL = "\n"
@@ -124,9 +133,10 @@ class SatPos() {
         /** WGS 84 Earth radius km */
         const val EARTH_RADIUS = 6.378137E3
         const val R0 = 6378.16
+        private val COS_AZI = DoubleArray(180) { azi -> cos(azi * (Math.PI * 2.0 / 360.0)) }
 
-        /** Calculates the footprint range circle. */
-        fun calculateRangeCirclePoints(pos: SatPos): Array<DoubleArray> {
+        /** Calculates the footprint range circle into a flat `[lat0, lon0, ...]` array (720 doubles). */
+        fun calculateRangeCircleFlat(pos: SatPos): DoubleArray {
             val dia = (12756.33 * acos(EARTH_RADIUS / (EARTH_RADIUS + pos.altitude))).toInt()
             val latitude = pos.latitude
             val longitude = pos.longitude
@@ -136,49 +146,52 @@ class SatPos() {
             val sinBeta = sin(beta)
             val cosBeta = cos(beta)
             val sinLatCosBeta = sinLat * cosBeta
+            val sinBetaCosLat = sinBeta * cosLat
             val twoPi = Math.PI * 2.0
-            val result = Array(360) { DoubleArray(2) }
+            val radToDeg = 360.0 / twoPi
+            val result = DoubleArray(720)
 
             fun wrapLonDeg(lonRad: Double): Double {
                 var r = lonRad
                 while (r < 0.0) r += twoPi
                 while (r > twoPi) r -= twoPi
-                return (r / twoPi) * 360.0
+                return r * radToDeg
             }
 
             // North (0) and South (180) points: the only azimuths that can cross a pole.
             for (azi in intArrayOf(0, 180)) {
-                val azimuth = azi / 360.0 * twoPi
-                val rangelat = asin(sin(latitude) * cos(beta) + cos(azimuth) * sin(beta) * cos(latitude))
-                val num = cos(beta) - (sin(latitude) * sin(rangelat))
-                val den = cos(latitude) * cos(rangelat)
+                val cosAzi = if (azi == 0) 1.0 else -1.0
+                val rangelat = asin(sinLatCosBeta + cosAzi * sinBetaCosLat)
+                val num = cosBeta - (sinLat * sin(rangelat))
+                val den = cosLat * cos(rangelat)
                 val rangelong = when {
                     azi == 0 && beta > ((Math.PI / 2.0) - latitude) -> longitude + Math.PI
                     azi == 180 && beta > ((Math.PI / 2.0) + latitude) -> longitude + Math.PI
                     abs(num / den) > 1.0 -> longitude
                     else -> longitude - acos(num / den)
                 }
-                result[azi][0] = (rangelat / twoPi) * 360.0
-                result[azi][1] = wrapLonDeg(rangelong)
+                val idx = azi * 2
+                result[idx] = rangelat * radToDeg
+                result[idx + 1] = wrapLonDeg(rangelong)
             }
 
             // Azimuths 1..179 are symmetric with 359..181 around the sub-satellite meridian.
-            val aziStep = twoPi / 360.0
             for (azi in 1 until 180) {
-                val rangelat = asin(sinLatCosBeta + cos(azi * aziStep) * sinBeta * cosLat)
+                val rangelat = asin(sinLatCosBeta + COS_AZI[azi] * sinBetaCosLat)
                 val ratio = (cosBeta - sinLat * sin(rangelat)) / (cosLat * cos(rangelat))
-                val latDeg = (rangelat / twoPi) * 360.0
-                val mirror = 360 - azi
-                result[azi][0] = latDeg
-                result[mirror][0] = latDeg
+                val latDeg = rangelat * radToDeg
+                val idx = azi * 2
+                val mirrorIdx = (360 - azi) * 2
+                result[idx] = latDeg
+                result[mirrorIdx] = latDeg
                 if (abs(ratio) > 1.0) {
                     val lonDeg = wrapLonDeg(longitude)
-                    result[azi][1] = lonDeg
-                    result[mirror][1] = lonDeg
+                    result[idx + 1] = lonDeg
+                    result[mirrorIdx + 1] = lonDeg
                 } else {
                     val deltaLon = acos(ratio)
-                    result[azi][1] = wrapLonDeg(longitude - deltaLon)
-                    result[mirror][1] = wrapLonDeg(longitude + deltaLon)
+                    result[idx + 1] = wrapLonDeg(longitude - deltaLon)
+                    result[mirrorIdx + 1] = wrapLonDeg(longitude + deltaLon)
                 }
             }
             return result

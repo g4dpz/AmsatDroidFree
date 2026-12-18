@@ -51,9 +51,9 @@ private const val POSITION_REFRESH_MILLIS = 1_000L
 private const val TRACK_REFRESH_MILLIS = 30_000L
 
 /** What the map needs about the satellite right now. */
-private data class MapReading(
+private class MapReading(
     val subPoint: GeoPoint,
-    val footprint: List<GeoPoint>,
+    val footprintLatLon: DoubleArray,
     val rangeKm: Double,
 )
 
@@ -96,7 +96,7 @@ fun MapContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
                     val pos = s.getPosition(station, Date())
                     MapReading(
                         subPoint = GeoPoint(Math.toDegrees(pos.latitude), Math.toDegrees(pos.longitude)),
-                        footprint = MapProjection.footprint(pos.rangeCircle),
+                        footprintLatLon = pos.rangeCircleFlat(),
                         rangeKm = pos.range,
                     )
                 }
@@ -141,7 +141,7 @@ fun MapContent(viewModel: AppViewModel, state: AppUiState, keepScreenOn: Boolean
 
         WorldMap(
             track = track,
-            footprint = { readingState.value?.footprint },
+            footprintLatLon = { readingState.value?.footprintLatLon },
             satellite = { readingState.value?.subPoint },
             home = homePoint,
             modifier = Modifier.fillMaxWidth(),

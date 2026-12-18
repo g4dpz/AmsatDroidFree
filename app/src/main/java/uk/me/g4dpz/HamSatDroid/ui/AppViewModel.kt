@@ -170,8 +170,12 @@ class AppViewModel(
                     .collect { (enabled, _, _) ->
                         val newlyEnabled = enabled.filter { it !in previousEnabled }
                         previousEnabled = enabled
-                        aggregatedKeps.reaggregate(allowEpochRegression = true)
-                        reload(currentSelection())
+                        val (reaggregated, version) = aggregatedKeps.reaggregateWithVersion(allowEpochRegression = true)
+                        if (reaggregated != null) {
+                            applyLoadedCatalogue(reaggregated, version, currentSelection())
+                        } else {
+                            reload(currentSelection())
+                        }
                         if (newlyEnabled.isNotEmpty() && settings.kepsUpdateInterval.value.isAutomatic) {
                             val missingCache = newlyEnabled.any { id ->
                                 val cache = aggregatedKeps.loadProviderCache(id)
@@ -645,11 +649,13 @@ class AppViewModel(
     private fun refreshAggregatedNow(userRequested: Boolean) {
         val repo = aggregatedKeps ?: return
         _state.update { it.copy(downloadingKeps = true) }
+        var appliedCompleted = false
         try {
             when (val result = repo.refresh(respectPermanentBackoff = !userRequested)) {
                 is MultiProviderRefreshResult.Completed -> {
                     val preferred = settings.selectedCatnum.value.takeIf { it > 0 } ?: _state.value.selectedCatnum
-                    reload(preferred)
+                    applyLoadedCatalogue(result.catalogue, result.aggregateVersion, preferred)
+                    appliedCompleted = true
                     _events.trySend(
                         UiEvent.AggregatedKepsUpdated(
                             totalCount = result.catalogue.satellites.size,
@@ -667,13 +673,17 @@ class AppViewModel(
                 }
             }
         } finally {
-            val lastFailure = latestProviderFailure(repo)
-            _state.update { it.copy(downloadingKeps = false, keps = it.keps?.copy(lastFailure = lastFailure)) }
+            if (appliedCompleted) {
+                _state.update { it.copy(downloadingKeps = false) }
+            } else {
+                val lastFailure = latestProviderFailure(repo)
+                _state.update { it.copy(downloadingKeps = false, keps = it.keps?.copy(lastFailure = lastFailure)) }
+            }
         }
     }
 
     private fun latestProviderFailure(repo: AggregatedKepsRepository): KepsStatus.Failure? {
-        val failed = repo.loadProviderCaches().values
+        val failed = repo.loadProviderCaches(includeElements = false).values
             .filter { it.lastStatus == ProviderStatus.FAILED && it.lastError != null && it.lastAttemptMillis != null }
             .maxByOrNull { it.lastAttemptMillis!! }
             ?: return null
@@ -767,8 +777,7 @@ class AppViewModel(
         // Until the first successful download only the elements shipped with the app (or a pre-aggregation cache) are
         // available, so fetch once when automatic updates are enabled (also retry if an existing aggregate has expired).
         if (aggregatedKeps != null) {
-            val existing = aggregatedKeps.loadCatalogue()
-            if ((existing == null || existing.satellites.isEmpty()) && settings.kepsUpdateInterval.value.isAutomatic) {
+            if ((loaded.source != SOURCE_AGGREGATED || loaded.tles.isEmpty()) && settings.kepsUpdateInterval.value.isAutomatic) {
                 refreshAggregatedNow(userRequested = false)
             }
         } else if (loaded.isBundled && settings.autoKepsRefresh.value) {
@@ -785,19 +794,41 @@ class AppViewModel(
      * can be asked for at the same moment, and each reads the files afresh, so whichever runs last shows the latest.
      */
     private fun loadAndApply(preferred: Int?): LoadedKeps = synchronized(reloadLock) {
+        loadAndApplyLocked(preferred)
+    }
+
+    private fun loadAndApplyLocked(preferred: Int?): LoadedKeps {
         val catalogue = aggregatedKeps?.loadCatalogue()
         if (catalogue != null) {
-            val tles = catalogue.satellites.mapNotNull { sat ->
-                runCatching { TLE.fromElements(sat.elements) }.getOrNull()
-            }
-            kepsModified = aggregatedKeps.lastModifiedMillis()
-            applyAggregated(catalogue, tles, preferred)
-            return@synchronized LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
+            return applyCatalogueLocked(catalogue, preferred)
         }
         val loaded = keps.load()
         kepsModified = currentKepsModified()
         apply(loaded, preferred)
-        loaded
+        return loaded
+    }
+
+    /**
+     * Publishes an already-aggregated catalogue if no newer aggregate write/delete has occurred since [version] was
+     * captured under `REFRESH_LOCK`; otherwise reloads from disk so concurrent updates always converge on the latest
+     * persisted state.
+     */
+    internal fun applyLoadedCatalogue(catalogue: AggregatedCatalogue, version: Long, preferred: Int?): LoadedKeps =
+        synchronized(reloadLock) {
+            if (aggregatedKeps != null && aggregatedKeps.aggregateVersion() != version) {
+                loadAndApplyLocked(preferred)
+            } else {
+                applyCatalogueLocked(catalogue, preferred)
+            }
+        }
+
+    private fun applyCatalogueLocked(catalogue: AggregatedCatalogue, preferred: Int?): LoadedKeps {
+        val tles = catalogue.satellites.mapNotNull { sat ->
+            runCatching { TLE.fromElements(sat.elements) }.getOrNull()
+        }
+        kepsModified = aggregatedKeps?.lastModifiedMillis()
+        applyAggregated(catalogue, tles, preferred)
+        return LoadedKeps(tles, SOURCE_AGGREGATED, catalogue.aggregatedAtMillis)
     }
 
     private fun applyAggregated(catalogue: AggregatedCatalogue, tles: List<TLE>, preferred: Int?) {
