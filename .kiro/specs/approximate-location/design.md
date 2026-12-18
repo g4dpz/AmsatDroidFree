@@ -7,7 +7,7 @@
 - `ui/components/LocationEditor.kt` (used by `SetupScreen` and `SettingsScreen`) shows **Use GPS** (only where `hasGps`) and **Use network location**, and the note `settings_no_gps` on devices without GPS. Strings: `settings_use_gps`, `settings_use_network`, `settings_no_gps`, `location_provider_disabled`, `location_set_with_accuracy`.
 - The privacy policy (wiki, Privacy-Policy) names the "Use GPS" and "Use network location" buttons. `docs/play-store-upload.md` lists both location permissions.
 
-## The change (assuming L1: one button, L2: fused where it exists)
+## The change (D4: one button, D5: fused where it exists)
 
 - **Manifest:** remove `ACCESS_FINE_LOCATION`. Check the merged manifest (`app/build/intermediates/merged_manifests/`) for a library adding it back; if one does, remove it with `tools:node="remove"`.
 - **Provider:** a pure `LocationProviders.choose(sdkInt, available): String?` in `location/`: `FUSED_PROVIDER` on API 31+ when it is present, else `NETWORK_PROVIDER` when it is present, else null. With null the fetcher returns a new `Outcome.NoProvider` without asking for anything, and the editor shows the message of Requirement 2.3 (type the locator). Unit-tested, including the no-provider case.
@@ -23,5 +23,5 @@ Typing a locator or coordinates; the stored home location; predictions; alerts; 
 ## Risks
 
 - **Older builds on tracks.** Play may still count `ACCESS_FINE_LOCATION` while an older bundle is active on a track (internal, closed, production). Once the new build is on every track, check that Play Console no longer asks for the declaration.
-- **Offline on Android 10 and 11.** Only the network provider is available with approximate permission there (L3).
+- **Offline on Android 10 and 11.** Only the network provider is available with approximate permission there (D6).
 - **Accuracy text.** Android may report an accuracy of a few metres even for an approximate fix on some devices; the message says "approximate" either way.

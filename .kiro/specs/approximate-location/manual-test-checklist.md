@@ -1,6 +1,6 @@
 # Manual test checklist: Approximate location only
 
-At the default font size. Update once L1 to L4 are decided.
+At the default font size. L1 to L4 are decided (D4 to D7).
 
 - [ ] Settings and the setup guide show one location button, **Use my location**; no GPS button or note
 - [ ] Pressing it asks for approximate location only (no "Precise" switch in the Android dialog)
