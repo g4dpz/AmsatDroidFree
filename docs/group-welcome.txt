@@ -30,7 +30,7 @@ Please email me directly, not here, with the address of the Google account you u
 
 What I'd like to hear about:
 
-- Setting your location (typed locator, GPS or network)
+- Setting your location (typed locator or Use my location)
 
 - Pass times compared with a tracker you trust
 
