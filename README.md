@@ -68,12 +68,13 @@ parallel across your chosen satellites, with window and minimum-elevation
 filters.*
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location with the Use my location button, automatic keps update interval, the two orbital element sources, aggregation strategy and the Orbital data diagnostics button, then the chosen satellites." width="360">
+  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location with the Use my location button, automatic keps update interval, the two orbital element sources, aggregation strategy and the Orbital data diagnostics button, then the number of chosen satellites with a Choose satellites button." width="360">
 </p>
 
 *Settings: locator-first home location with the Use my location button,
 the automatic update interval, the two orbital element sources, the
-aggregation strategy and the diagnostics screen. The coordinates shown are the
+aggregation strategy, the Orbital data diagnostics button, and the Choose
+satellites button. The coordinates shown are the
 centre of the IO82xl locator square.*
 
 <p align="center">
