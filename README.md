@@ -68,13 +68,13 @@ parallel across your chosen satellites, with window and minimum-elevation
 filters.*
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location, automatic keps updates and source, theme picker, red night auto-switch, keep-screen-on and aiming-axis options. The exact coordinates are redacted." width="360">
+  <img src="docs/screenshots/settings.png" alt="AmsatDroid settings: locator-first home location with the Use my location button, automatic keps update interval, the two orbital element sources, aggregation strategy and the Orbital data diagnostics button, then the chosen satellites." width="360">
 </p>
 
-*Settings: locator-first home location, automatic keps updates and source, the
-theme picker, automatic red night mode, keep-screen-on and the aiming axis.
-(The exact coordinates are redacted in this screenshot, which is from before
-the orbital element sources and the diagnostics screen were added.)*
+*Settings: locator-first home location with the Use my location button,
+the automatic update interval, the two orbital element sources, the
+aggregation strategy and the diagnostics screen. The coordinates shown are the
+centre of the IO82xl locator square.*
 
 <p align="center">
   <img src="docs/screenshots/aim-compass.png" alt="AmsatDroid sky screen with the compass-rotated chart and Aim mode: plain instructions like 'Turn right 139 degrees, raise 5 degrees', the pointing and satellite bearings, compass accuracy and a magnet warning. Coordinates redacted." width="360">
@@ -88,7 +88,9 @@ warning. (The exact coordinates are redacted.)*
 ## Features
 
 - **Setup guide** on first start: set your home location, then choose a first
-  satellite. It can be skipped, and reopened from the menu at any time.
+  satellite. It can be skipped, and reopened from the menu at any time. Type
+  your locator or coordinates, or press **Use my location**: the app asks only
+  for your approximate location, never precise.
 - **Choose satellites**: pick the satellites you use; the satellite picker, the
   overview and the contact planner's "My satellites" search then use only
   those. Until a list is chosen the list is just the ISS. The picker always
